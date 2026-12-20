@@ -1,0 +1,4 @@
+[
+  { "id": "linkedin", "label": "LinkedIn", "url": "https://www.linkedin.com/in/er-jaskaran-singh/", "description": "Connect professionally" },
+  { "id": "stackoverflow", "label": "Stack Overflow", "url": "https://stackoverflow.com/users/1412313/jaskaran-singh?tab=profile", "description": "Technical answers and community contributions" }
+]

@@ -1,0 +1,69 @@
+---
+title: "Sonar Informatics — AI Prescription Notes Automation"
+summary: "An AI and NLP pipeline integrated into an EHR that turns telehealth pharmacy consultation audio into structured clinical notes, so pharmacists review and sign off instead of typing."
+order: 4
+role: "System Design, AI Pipeline Integration, Backend Development, Workflow Automation"
+client: "A telehealth pharmacy"
+timeline: "2 weeks"
+category:
+  - Healthcare
+  - AI
+tags:
+  - Telehealth
+  - NLP
+  - Automation
+techStack:
+  - FastAPI
+  - PostgreSQL
+  - Azure OpenAI
+  - Azure Blob Storage
+  - Caddy
+  - DigitalOcean
+featured: true
+status: published
+githubUrl: ""
+liveUrl: "https://sonarinformatics.com/"
+coverImage: "/images/projects/sonar-informatics-prescription-notes.jpg"
+metrics:
+  - value: "2 weeks"
+    label: "Delivery time"
+  - value: "4+"
+    label: "Team size"
+outcomes:
+  - "Replaced manual note-taking with automatic transcription and summarisation"
+  - "Cut post-call wrap-up to a brief pharmacist review and sign-off"
+  - "Increased pharmacist availability, reducing calls dropped while staff were documenting"
+  - "Standardised how concerns, discussion points and action items are captured"
+  - "Let pharmacists listen actively instead of typing, improving the patient experience"
+---
+
+## Overview
+
+A telehealth pharmacy asked us to modernise its patient-consultation workflow with AI and natural language processing. Integrated into its existing Sonar Informatics electronic health record (EHR), the solution turns raw consultation audio into actionable clinical notes. Every session is recorded, transcribed and distilled into a structured note that captures the patient's key concerns, the main discussion points and the next steps — with no manual data entry from staff.
+
+Pharmacists keep full oversight: they can review, edit and finalise each AI-generated summary, and read it alongside the complete call transcript, so clinical accuracy stays with the pharmacy.
+
+## The challenge
+
+Demand for the pharmacy's consultations surged, and manual documentation became the bottleneck:
+
+- **Administrative overload.** Highly skilled pharmacists spent their time typing consultation notes into the EHR.
+- **Lost patient opportunities.** At peak and after-hours times, calls were missed or dropped because staff were still documenting earlier appointments.
+- **Inconsistent records.** Capturing complex conversations by hand, under pressure, produced rushed, delayed or uneven notes.
+- **Weaker patient experience.** Long waits, dropped calls and divided attention hurt trust in the service.
+
+## What was built
+
+- **Automated capture** of each consultation's audio, with speech-to-text transcription.
+- **AI summarisation** using Azure OpenAI models to produce structured clinical notes.
+- **EHR integration** so notes and transcripts land directly in the patient record.
+- **Review workflow** where the pharmacist edits and approves before the note is finalised.
+- **Lightweight, portable hosting** — a FastAPI service behind a Caddy reverse proxy, PostgreSQL for storage and cloud object storage for audio, deployable on a VPS or Azure App Service.
+
+## My role
+
+System design, AI pipeline integration, backend development and workflow automation, within a team of 4+.
+
+## Industry
+
+Healthcare technology (HealthTech) — telehealth pharmacy.

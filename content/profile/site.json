@@ -1,0 +1,21 @@
+{
+  "_note": "Single source of truth for site identity, SEO defaults and contact details. `url` is still a placeholder — set it to your production domain (or set NEXT_PUBLIC_SITE_URL) before deploying.",
+  "name": "Jaskaran Singh",
+  "initials": "JS",
+  "title": "Software Architect & Technology Consultant",
+  "tagline": "Full-stack architecture, AI integration and engineering leadership — 16+ years of building and shipping software.",
+  "description": "Jaskaran Singh is a software architect, technology consultant and Head of Engineering with 16+ years of full-stack experience in JavaScript, React, Node.js and AI-enabled products — leading teams, making architectural decisions and delivering quality software.",
+  "url": "https://your-domain.example",
+  "locale": "en_IN",
+  "location": "Amritsar, Punjab, India",
+  "email": "karansamra@gmail.com",
+  "phone": "",
+  "availability": "Open to consulting and advisory conversations",
+  "bookingUrl": "",
+  "twitterHandle": "",
+  "photo": "/images/profile/jaskaran-pro.png",
+  "photoAbout": "/images/profile/jaskaran-semi-pro.jpg",
+  "photoAlt": "Portrait of Jaskaran Singh",
+  "resumePdf": "/resume/resume.pdf",
+  "defaultOgImage": "/og-default.png"
+}

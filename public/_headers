@@ -1,0 +1,24 @@
+# Security + caching headers.
+# The same file format is understood by Cloudflare Pages and Netlify.
+#
+# The CSP allows 'unsafe-inline' scripts because a static export has no per-request nonce
+# (Next.js inlines its hydration data and the theme bootstrap). Everything else is locked to
+# same-origin. If you embed third-party images/frames, add their origins to img-src / frame-src.
+
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'none'; media-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' mailto:; frame-ancestors 'none'
+
+# Hashed build assets never change.
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Optimised images keep their file name when edited, so cache for a week rather than forever.
+/images/*
+  Cache-Control: public, max-age=604800
+
+/resume/*
+  Cache-Control: public, max-age=3600

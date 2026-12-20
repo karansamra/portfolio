@@ -1,0 +1,46 @@
+{
+  "hero": {
+    "eyebrow": "Open to consulting and advisory conversations",
+    "headlinePrefix": "Architecting software that",
+    "rotatingPhrases": [
+      "scales with the business",
+      "teams can confidently evolve",
+      "ships on time, built right"
+    ],
+    "valueProp": "16+ years of **full-stack engineering and technical leadership** — from architecture and AI integration to leading teams and shipping products with JavaScript, Node.js and React."
+  },
+  "intro": "I'm a software architect and engineering leader with over 16 years of full-stack experience, specialising in JavaScript technologies such as React and Node.js. I lead project analysis, planning and setup, architectural decisions, technology integration and code review — and I help teams deliver quality software on schedule.",
+  "background": [
+    "Since 2010 I have built and led web products across enterprise SaaS, healthcare and telehealth, retail technology, HR technology, aviation, sports ticketing and AI — growing from developer to principal consultant, technical project lead and, today, Head of Engineering at Debut Infotech.",
+    "Recently my work has centred on AI-enabled products — AI-assisted telehealth call handling and clinical-note automation — and on the engineering practices that let teams deliver reliably: coding standards, code review, security measures and technical hiring. I am currently exploring Python, Docker, Terraform and Jenkins."
+  ],
+  "philosophy": [
+    { "title": "Fix the root cause", "body": "I don't believe in workarounds. I look for the underlying problem and apply the correct solution, so the same issue does not come back." },
+    { "title": "Understand before adopting", "body": "I learn a technology properly before applying it to a project — half knowledge is very dangerous in production." },
+    { "title": "Build quality in from day one", "body": "Linters at project setup, code reviews, coding standards and sound design principles (DRY, separation of concerns) keep quality consistent as teams grow." },
+    { "title": "Communicate clearly, plan carefully", "body": "Accurate, to-the-point communication and well-organised work save a great deal of time — especially for remote teams, which I have managed extensively." }
+  ],
+  "consultingApproach": [
+    { "title": "Analyse", "body": "Understand the product, the constraints and the current state of the system and team; estimate scope and risks honestly." },
+    { "title": "Plan", "body": "Define the technical strategy, architecture, integration approach and release strategy, and agree the engineering standards that will apply." },
+    { "title": "Build and review", "body": "Stay hands-on where it helps: prototyping, solving critical blockers, and leading code review and quality efforts." },
+    { "title": "Enable the team", "body": "Mentor developers, document procedures and training material, and leave the team able to run and evolve the system without me." }
+  ],
+  "knownFor": [
+    "Leading engineering teams — up to 13+ engineers on a single product",
+    "Taking products from MVP to enterprise adoption — the Aithentic MVP helped secure Angel and Seed funding",
+    "Integrating AI into real workflows, from telehealth call handling to clinical-note automation",
+    "Establishing engineering standards: code review, linting, security measures, mentoring and technical hiring"
+  ],
+  "highlights": [
+    { "value": "16+", "label": "Years of engineering experience" },
+    { "value": "{projects}", "label": "Projects & case studies" },
+    { "value": "13+", "label": "Engineers led on a single product" },
+    { "value": "8+", "label": "Enterprise & telecom adopters of Aithentic" }
+  ],
+  "careerHighlights": [
+    { "title": "From MVP to enterprise adoption", "description": "Led the build of Aithentic, an AI-powered IT asset intelligence platform: the MVP helped secure Angel and Seed funding, and it is now used by 8+ enterprise and telecom organisations." },
+    { "title": "Head of Engineering", "description": "Since December 2023, setting technical strategy, engineering procedures, security measures and coding standards at Debut Infotech — including technical hiring and technology selection." },
+    { "title": "Recognised for delivery", "description": "Twice awarded a Certificate of Excellence (best employee of the team) at Seasia Infotech, and promoted for repeatedly releasing projects ahead of schedule." }
+  ]
+}

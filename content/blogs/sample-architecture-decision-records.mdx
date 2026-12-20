@@ -1,0 +1,62 @@
+---
+title: "Sample: Capturing Architecture Decisions with ADRs"
+description: "A placeholder article showing the blog layout — a lightweight format for recording architectural decisions, their context and trade-offs."
+date: "2026-03-12"
+category:
+  - Software Architecture
+tags:
+  - ADR
+  - Documentation
+  - Technology Strategy
+  - sample
+featured: true
+status: published
+---
+
+> **Sample content.** This article exists to demonstrate the blog layout, MDX features and search. Delete it (and the other `sample-*` files) when you publish your own writing.
+
+## Why record decisions?
+
+Architecture is largely the set of decisions that are **expensive to change**. Diagrams show *what* the system looks like; they rarely explain *why*. An Architecture Decision Record (ADR) captures a single decision, the context it was made in and the trade-offs that were accepted.
+
+## A minimal ADR template
+
+```markdown
+# ADR-007: Use PostgreSQL as the primary datastore
+
+## Status
+Accepted — 2026-03-12
+
+## Context
+We need transactional guarantees, flexible querying and a mature operational story.
+
+## Decision
+Use managed PostgreSQL for all core domain data.
+
+## Consequences
+- Strong consistency and rich SQL tooling
+- Horizontal write scaling needs deliberate design (partitioning / read replicas)
+```
+
+## When an ADR is worth writing
+
+| Situation | Write an ADR? |
+| --- | --- |
+| Choosing a database, messaging system or cloud provider | Yes |
+| Introducing a new architectural pattern | Yes |
+| Renaming a variable | No |
+| Reversing an earlier decision | Yes — link to the original |
+
+## Keeping them useful
+
+### Keep them short
+
+One page is enough. If it needs more, the decision is probably several decisions.
+
+### Keep them in the repository
+
+Store ADRs beside the code, review them in pull requests and never delete superseded ones — mark them *Superseded by ADR-0XX* instead.
+
+## Summary
+
+Good ADRs make onboarding faster, reduce repeated debates and give future teams the context they need to change course confidently.

@@ -1,0 +1,30 @@
+# dependencies
+/node_modules
+
+# next.js
+/.next/
+/out/
+next-env.d.ts
+
+# misc
+.DS_Store
+*.pem
+npm-debug.log*
+
+# local env files
+.env
+.env*.local
+
+# typescript
+*.tsbuildinfo
+
+# generated responsive image variants (npm run images / prebuild)
+/public/images/**/*-640.avif
+/public/images/**/*-640.webp
+/public/images/**/*-1280.avif
+/public/images/**/*-1280.webp
+
+# deploy tooling
+.vercel
+.netlify
+.wrangler

@@ -1,0 +1,32 @@
+[
+  {
+    "name": "Frontend Engineering",
+    "icon": "layout",
+    "items": ["JavaScript", "TypeScript", "React", "Next.js", "Gatsby", "Redux Toolkit", "Material UI", "Styled Components", "HTML5 & CSS3", "Electron"]
+  },
+  {
+    "name": "Backend & APIs",
+    "icon": "server",
+    "items": ["Node.js", "Express.js", "Laravel", "PHP", "REST APIs", "GraphQL", "Strapi", "JWT Authentication", "Keycloak"]
+  },
+  {
+    "name": "Data & Search",
+    "icon": "git-branch",
+    "items": ["MySQL", "PostgreSQL", "MongoDB", "Redis", "OpenSearch", "Sequelize", "Schema Design"]
+  },
+  {
+    "name": "Cloud & DevOps",
+    "icon": "cloud",
+    "items": ["AWS", "Docker", "DigitalOcean", "Azure Blob Storage", "Git", "Terraform & Jenkins (exploring)"]
+  },
+  {
+    "name": "AI Integration",
+    "icon": "cpu",
+    "items": ["Azure OpenAI", "Google Gemini", "Twilio", "Call Transcription & Summarisation", "AI Workflow Design"]
+  },
+  {
+    "name": "Engineering Leadership",
+    "icon": "shield",
+    "items": ["Technical Strategy", "Architecture Planning", "Code Review", "Coding Standards", "SonarQube", "Agile", "Release Strategy", "Mentoring", "Technical Hiring"]
+  }
+]

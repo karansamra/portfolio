@@ -1,0 +1,9 @@
+[build]
+  command = "npm run build"
+  publish = "out"
+
+[build.environment]
+  NODE_VERSION = "20"
+
+# Headers live in public/_headers (shared with Cloudflare Pages).
+# Netlify serves out/404.html automatically for unknown paths.

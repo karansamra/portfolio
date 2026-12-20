@@ -1,0 +1,107 @@
+[
+  {
+    "company": "Debut Infotech · Mohali, Punjab",
+    "role": "Head of Engineering",
+    "startDate": "2023-12",
+    "endDate": null,
+    "icon": "rocket",
+    "summary": "Own technical strategy, engineering procedures and delivery quality across projects — from architecture and security to code review, technology selection and technical hiring.",
+    "technologies": [],
+    "highlights": [
+      "Plan technical strategies and make key technical choices across projects",
+      "Establish engineering procedures, coding standards and patterns",
+      "Ensure software security measures and enforce manual and automated code reviews",
+      "Select and deploy cutting-edge technologies; validate algorithms and prototype development",
+      "Conduct technical hiring, allocate resources across projects and assign roles by proficiency",
+      "Create training documentation and facilitate communication between teams"
+    ]
+  },
+  {
+    "company": "Seasia Infotech · Mohali, Punjab",
+    "role": "Sr. Technical Project Lead, Software Development",
+    "startDate": "2022-05",
+    "endDate": "2023-11",
+    "icon": "layers",
+    "summary": "Managed the technical side of software delivery for a team, unblocked colleagues on critical problems and introduced new technologies and quality practices.",
+    "technologies": [],
+    "highlights": [
+      "Enabled quality through linting, the DRY approach, separation of concerns, design patterns and programming principles",
+      "Planned, designed, led and executed technical solutions and improvements",
+      "Set up linters at project start so the team wrote clean code from day one",
+      "Led code review and quality efforts; handled deployments",
+      "Mentored and trained developers; worked as a full-stack developer",
+      "Visited other teams to discuss and solve their technical problems"
+    ]
+  },
+  {
+    "company": "Seasia Infotech · Mohali, Punjab",
+    "role": "Principal Consultant, Software Development",
+    "startDate": "2018-07",
+    "endDate": "2022-04",
+    "icon": "layers",
+    "summary": "Responsible for the technical aspects of the software development flow in a team, while continuing to program as a full-stack developer.",
+    "technologies": [],
+    "highlights": [
+      "Planned, designed, led and executed technical solutions and improvements",
+      "Implemented linters at project setup so the team could write clean code",
+      "Took the initiative to introduce new technologies to the team",
+      "Led code review and quality efforts in areas of ownership"
+    ]
+  },
+  {
+    "company": "TBL Tech Nerds, LLC · Denver, Colorado",
+    "role": "Senior Software Developer (Team Lead)",
+    "startDate": "2017-09",
+    "endDate": "2018-06",
+    "icon": "briefcase",
+    "summary": "Delivered features end to end — design, development, testing, deployment and maintenance — and provided technical leadership in a fast-paced environment.",
+    "technologies": [],
+    "highlights": [
+      "Worked with product managers to translate product requirements into engineering specifications",
+      "Mentored and guided junior engineers",
+      "Led code review and quality efforts in areas of ownership"
+    ]
+  },
+  {
+    "company": "Seasia Infotech · Mohali, Punjab",
+    "role": "Principal Consultant, Software Development",
+    "startDate": "2012-02",
+    "endDate": "2017-08",
+    "icon": "layers",
+    "summary": "Managed the technical flow of software development for a team, designed project schemas and programmed as a full-stack developer.",
+    "technologies": [],
+    "highlights": [
+      "Planned, designed, led and executed technical solutions and improvements",
+      "Designed database schemas for projects",
+      "Visited other teams to discuss and solve their problems",
+      "Led code review and quality efforts in areas of ownership"
+    ]
+  },
+  {
+    "company": "Tranceserve IT Solutions Pvt. Ltd. · Amritsar, Punjab",
+    "role": "Software Developer",
+    "startDate": "2011-01",
+    "endDate": "2012-02",
+    "icon": "briefcase",
+    "summary": "Full-stack development, code merging and deployment, bug resolution on existing projects and direct client interaction.",
+    "technologies": [],
+    "highlights": [
+      "Full-stack development and deployment of code",
+      "Resolved bugs in existing projects",
+      "Interacted directly with clients"
+    ]
+  },
+  {
+    "company": "HCL Infosystems · Noida, Uttar Pradesh",
+    "role": "Trainee",
+    "startDate": "2010-06",
+    "endDate": "2010-12",
+    "icon": "graduation-cap",
+    "summary": "Started my career programming and developing web applications while learning development techniques from senior engineers and leads.",
+    "technologies": [],
+    "highlights": [
+      "Programming and development of web applications",
+      "Worked closely with seniors and leads"
+    ]
+  }
+]
