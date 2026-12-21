@@ -12,7 +12,7 @@ import { site } from "@/lib/site";
 
 export const metadata = buildMetadata({
   title: "About",
-  description: `About ${site.name} — ${site.title}. Engineering background, architecture philosophy, areas of specialisation and consulting approach.`,
+  description: `About ${site.name}, ${site.title}. 16+ years as developer, team lead and Head of Engineering: system design, React, Node.js and AWS.`,
   path: "/about/",
   type: "profile",
 });

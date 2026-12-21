@@ -7,7 +7,7 @@ import { site } from "@/lib/site";
 
 export const metadata = buildMetadata({
   title: "Projects & Case Studies",
-  description: `Selected projects led and delivered by ${site.name} across SaaS, healthcare, AI, retail, aviation and more — with roles, technology and outcomes.`,
+  description: `Selected projects led and delivered by ${site.name} across SaaS, healthcare, retail, aviation and more — with roles, technology and outcomes.`,
   path: "/projects/",
 });
 

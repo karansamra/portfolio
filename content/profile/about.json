@@ -7,12 +7,12 @@
       "teams can confidently evolve",
       "ships on time, built right"
     ],
-    "valueProp": "16+ years of **full-stack engineering and technical leadership** — from architecture and AI integration to leading teams and shipping products with JavaScript, Node.js and React."
+    "valueProp": "16+ years of **full-stack engineering and technical leadership** — from architecture to leading teams and shipping products with JavaScript, Node.js and React, using AI tools for rapid and secure development."
   },
   "intro": "I'm a software architect and engineering leader with over 16 years of full-stack experience, specialising in JavaScript technologies such as React and Node.js. I lead project analysis, planning and setup, architectural decisions, technology integration and code review — and I help teams deliver quality software on schedule.",
   "background": [
-    "Since 2010 I have built and led web products across enterprise SaaS, healthcare and telehealth, retail technology, HR technology, aviation, sports ticketing and AI — growing from developer to principal consultant, technical project lead and, most recently, Head of Engineering at Debut Infotech.",
-    "Recently my work has centred on AI-enabled products — AI-assisted telehealth call handling and clinical-note automation — and on the engineering practices that let teams deliver reliably: coding standards, code review, security measures and technical hiring. I am currently exploring Python, Docker, Terraform and Jenkins."
+    "Since 2010 I have built and led web products across enterprise SaaS, healthcare and telehealth, retail technology, HR technology, aviation and sports ticketing — growing from developer to principal consultant, technical project lead and, most recently, Head of Engineering at Debut Infotech.",
+    "Recently my work has centred on the engineering practices that let teams deliver reliably: coding standards, code review, security measures and technical hiring. I am currently exploring Python, Docker, Terraform and Jenkins."
   ],
   "philosophy": [
     { "title": "Fix the root cause", "body": "I don't believe in workarounds. I look for the underlying problem and apply the correct solution, so the same issue does not come back." },
@@ -29,17 +29,16 @@
   "knownFor": [
     "Leading engineering teams — up to 13+ engineers on a single product",
     "Taking products from MVP to enterprise adoption — the Aithentic MVP helped secure Angel and Seed funding",
-    "Integrating AI into real workflows, from telehealth call handling to clinical-note automation",
     "Establishing engineering standards: code review, linting, security measures, mentoring and technical hiring"
   ],
   "highlights": [
     { "value": "16+", "label": "Years of engineering experience" },
     { "value": "{projects}", "label": "Projects & case studies" },
     { "value": "13+", "label": "Engineers led on a single product" },
-    { "value": "8+", "label": "Enterprise & telecom adopters of Aithentic" }
+    { "value": "7", "label": "Flagship products led end to end" }
   ],
   "careerHighlights": [
-    { "title": "Led iLook, Aithentic and Yieldz", "description": "Led the technical delivery of three products: iLook, a professional networking platform; Aithentic, an AI-powered IT asset intelligence platform whose MVP helped secure Angel and Seed funding and is now used by 8+ enterprise and telecom organisations; and Yieldz, a regulated platform for tokenized real-world assets." },
+    { "title": "Led iLook, Aithentic and Yieldz", "description": "Led the technical delivery of three products: iLook, a professional networking platform; Aithentic, an AI-powered IT asset intelligence platform whose MVP helped secure Angel and Seed funding; and Yieldz, a regulated platform for tokenized real-world assets." },
     { "title": "Head of Engineering", "description": "From December 2023 to November 2026, set technical strategy, engineering procedures, security measures and coding standards at Debut Infotech — including technical hiring and technology selection." },
     { "title": "Recognised for delivery", "description": "Twice awarded a Certificate of Excellence (best employee of the team) at Seasia Infotech while leading iLook, and promoted for repeatedly releasing projects ahead of schedule." }
   ]

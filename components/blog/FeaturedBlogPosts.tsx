@@ -21,7 +21,7 @@ export default function FeaturedBlogPosts({ posts }: FeaturedBlogPostsProps) {
           id="blogs-heading"
           eyebrow="Insights"
           title="Latest Articles"
-          description="Writing on software architecture, system design, cloud, AI and technical leadership."
+          description="Writing on software architecture, system design, cloud and technical leadership."
         />
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">

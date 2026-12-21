@@ -9,7 +9,7 @@ import { site } from "@/lib/site";
 
 export const metadata = buildMetadata({
   title: "Blogs & Insights",
-  description: `Articles by ${site.name} on software architecture, system design, Node.js and React, cloud, AI integration and technical leadership.`,
+  description: `Articles by ${site.name} on software architecture, system design, REST APIs, Node.js, React, scalable backends and technical leadership.`,
   path: "/blogs/",
 });
 
@@ -30,7 +30,7 @@ export default function BlogsPage() {
           <PageHeader
             eyebrow="Blogs & Insights"
             title="Thoughts on architecture, systems & technology"
-            description="Practical writing on software architecture, system design, cloud, AI and leading engineering teams."
+            description="Practical writing on software architecture, system design, cloud and leading engineering teams."
           >
             <a
               href="/feed.xml"
