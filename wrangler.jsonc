@@ -1,0 +1,13 @@
+{
+  // Cloudflare Workers static assets: serves the pre-built static export in ./out.
+  // Having this file stops `wrangler deploy` from auto-detecting Next.js and trying to
+  // convert the site to a server-rendered (OpenNext) Worker, which this site does not need.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "portfolio",
+  "compatibility_date": "2026-12-17",
+  "assets": {
+    "directory": "./out",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}
