@@ -1,11 +1,11 @@
 {
-  "_note": "Single source of truth for site identity, SEO defaults and contact details. `url` is still a placeholder — set it to your production domain (or set NEXT_PUBLIC_SITE_URL) before deploying.",
+  "_note": "Single source of truth for site identity, SEO defaults and contact details. `url` is the public address used for canonical links, sitemap and share previews. It is currently the workers.dev address — change it to your own domain when you have one, then run `npm run assets -- --force` to refresh the share image.",
   "name": "Jaskaran Singh",
   "initials": "JS",
   "title": "Software Architect & Technology Consultant",
   "tagline": "Full-stack architecture, AI integration and engineering leadership — 16+ years of building and shipping software.",
   "description": "Jaskaran Singh is a software architect, technology consultant and engineering leader with 16+ years of full-stack experience in JavaScript, React, Node.js and AI-enabled products — leading teams, making architectural decisions and delivering quality software.",
-  "url": "https://your-domain.example",
+  "url": "https://portfolio.er-jaskaran.workers.dev",
   "locale": "en_IN",
   "location": "Amritsar, Punjab, India",
   "email": "karansamra@gmail.com",
