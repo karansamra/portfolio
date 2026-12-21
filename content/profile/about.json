@@ -11,7 +11,7 @@
   },
   "intro": "I'm a software architect and engineering leader with over 16 years of full-stack experience, specialising in JavaScript technologies such as React and Node.js. I lead project analysis, planning and setup, architectural decisions, technology integration and code review — and I help teams deliver quality software on schedule.",
   "background": [
-    "Since 2010 I have built and led web products across enterprise SaaS, healthcare and telehealth, retail technology, HR technology, aviation, sports ticketing and AI — growing from developer to principal consultant, technical project lead and, today, Head of Engineering at Debut Infotech.",
+    "Since 2010 I have built and led web products across enterprise SaaS, healthcare and telehealth, retail technology, HR technology, aviation, sports ticketing and AI — growing from developer to principal consultant, technical project lead and, most recently, Head of Engineering at Debut Infotech.",
     "Recently my work has centred on AI-enabled products — AI-assisted telehealth call handling and clinical-note automation — and on the engineering practices that let teams deliver reliably: coding standards, code review, security measures and technical hiring. I am currently exploring Python, Docker, Terraform and Jenkins."
   ],
   "philosophy": [
@@ -39,8 +39,8 @@
     { "value": "8+", "label": "Enterprise & telecom adopters of Aithentic" }
   ],
   "careerHighlights": [
-    { "title": "From MVP to enterprise adoption", "description": "Led the build of Aithentic, an AI-powered IT asset intelligence platform: the MVP helped secure Angel and Seed funding, and it is now used by 8+ enterprise and telecom organisations." },
-    { "title": "Head of Engineering", "description": "Since December 2023, setting technical strategy, engineering procedures, security measures and coding standards at Debut Infotech — including technical hiring and technology selection." },
-    { "title": "Recognised for delivery", "description": "Twice awarded a Certificate of Excellence (best employee of the team) at Seasia Infotech, and promoted for repeatedly releasing projects ahead of schedule." }
+    { "title": "Led iLook, Aithentic and Yieldz", "description": "Led the technical delivery of three products: iLook, a professional networking platform; Aithentic, an AI-powered IT asset intelligence platform whose MVP helped secure Angel and Seed funding and is now used by 8+ enterprise and telecom organisations; and Yieldz, a regulated platform for tokenized real-world assets." },
+    { "title": "Head of Engineering", "description": "From December 2023 to November 2026, set technical strategy, engineering procedures, security measures and coding standards at Debut Infotech — including technical hiring and technology selection." },
+    { "title": "Recognised for delivery", "description": "Twice awarded a Certificate of Excellence (best employee of the team) at Seasia Infotech while leading iLook, and promoted for repeatedly releasing projects ahead of schedule." }
   ]
 }

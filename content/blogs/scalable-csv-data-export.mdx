@@ -1,0 +1,329 @@
+---
+title: "Scalable CSV Data Export"
+description: "A scalable CSV export design: asynchronous jobs with BullMQ, batched queries, S3 multipart uploads and status polling from the frontend."
+date: "2025-12-11"
+category:
+  - System Design
+  - Backend
+tags:
+  - CSV Export
+  - BullMQ
+  - S3 Multipart Upload
+  - Background Jobs
+coverImage: "/images/blog/scalable-csv-data-export.jpg"
+coverAlt: "A container ship carrying stacked cargo containers at sea"
+featured: true
+status: published
+---
+**Tech Stack:** Node.js, Prisma, PostgreSQL, BullMQ, Redis, Amazon S3 (Multipart Upload)
+
+---
+
+## 1\. Overview
+
+This system enables scalable, efficient, and secure CSV exports for large datasets.  
+Exports run **asynchronously** via a background queue and worker. The frontend polls the export status and fetches the final file via an S3 presigned URL.
+
+### Key Requirements
+
+- Zero chance of HTTP timeouts.
+- Ability to export very large datasets also.
+- Secure, resumable, and auditable.
+- Clear UX differentiation:
+  - **≤ 5,000 rows → Browser download**
+  - **\> 5,000 rows → Email download**
+- **Both delivery modes are async through the worker. No synchronous paths.**
+
+## 2\. High-Level Architecture
+
+### Flow Summary
+
+1. **Frontend → `POST /exports/csv`**  
+   Request export with filters & type.
+
+2. **Core API**
+
+   - Validate input & user
+   - Perform a _fast count_ query
+   - Determine delivery mode (BROWSER or EMAIL)
+   - Create export record (PENDING)
+   - Enqueue BullMQ job
+
+3. **Worker (BullMQ)**
+
+   - Mark PROCESSING
+   - Fetch rows in batches (500)
+   - Stream CSV via **S3 multipart upload** to a _single object_
+   - Mark COMPLETED \+ save s3_key
+   - If delivery mode \= EMAIL → trigger email service
+
+4. **Frontend polling → `GET /exports/:id`**  
+   Checks status every \~5 seconds.
+
+5. **When COMPLETE → FE calls `GET /exports/:id/download`**  
+   Core generates presigned URL.
+
+## 3\. Database Design
+
+### Table: csv_exports
+
+The single source of truth for all CSV export requests.
+
+```sql
+CREATE TABLE csv_exports (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+ user_id UUID NOT NULL,
+ type TEXT NOT NULL,
+ filters JSONB NOT NULL,
+ status TEXT NOT NULL CHECK (status IN ('PENDING', 'PROCESSING', 'COMPLETED', 'FAILED', 'EXPIRED')),
+ delivery_mode TEXT NOT NULL CHECK (delivery_mode IN ('BROWSER', 'EMAIL')),
+ s3_key TEXT,
+ row_count INTEGER,
+ error_message TEXT,
+ email TEXT,
+ created_at TIMESTAMPTZ DEFAULT NOW(),
+ updated_at TIMESTAMPTZ DEFAULT NOW(),
+ expires_at TIMESTAMPTZ
+);
+```
+
+#### Indexes
+
+```sql
+CREATE INDEX idx_csv_exports_user ON csv_exports (user_id);
+CREATE INDEX idx_csv_exports_status ON csv_exports (status);
+```
+
+## 4\. API Design
+
+### 4.1 Request CSV Export
+
+#### `POST /exports/csv`
+
+#### Payload
+
+```json
+{
+  "type": "transactions",
+  "filters": {
+    "dateFrom": "2025-01-01",
+    "dateTo": "2025-02-01"
+  }
+}
+```
+
+#### Backend Steps
+
+1. **Validate user & inputs**
+2. **Fast count query** (cheap SELECT COUNT(\*) with applied filters)
+3. **Determine delivery mode**
+
+   - `count ≤ 5000 → delivery_mode = 'BROWSER'`
+   - `count > 5000 → delivery_mode = 'EMAIL'`
+
+4. Insert into `csv_exports`:
+
+   - `status = 'PENDING'`
+   - `delivery_mode = ...`
+   - `user_id`, `filters`, `type`, `expires_at = NOW() + 7 days`
+
+5. Enqueue a BullMQ job:
+   `{ exportId: <uuid> }`
+
+6. Return:
+
+```json
+{
+  "exportId": "uuid",
+  "status": "PENDING",
+  "deliveryMode": "BROWSER" // or EMAIL
+}
+```
+
+### 4.2 Check Export Status
+
+#### `GET /exports/:id`
+
+#### Response
+
+```json
+{
+  "exportId": "uuid",
+  "status": "PENDING | PROCESSING | COMPLETED | FAILED | EXPIRED",
+  "deliveryMode": "BROWSER | EMAIL",
+  "rowCount": 24000,
+  "error": null
+}
+```
+
+#### Notes
+
+- FE polls every 5 seconds.
+- FE does **not** call `/download` unless status \= COMPLETED and delivery_mode \= BROWSER.
+
+### 4.3 Download CSV
+
+#### `GET /exports/:id/download`
+
+#### Backend Logic
+
+1. Authenticate user
+2. Fetch export record
+3. Validate:
+
+   - User owns it
+   - Status is COMPLETED
+   - `delivery_mode === 'BROWSER'`
+
+4. Generate presigned URL:
+
+```javascript
+s3.getSignedUrlPromise("getObject", {
+Bucket,
+Key: export.s3_key,
+Expires: 600 // 10 minutes
+});
+```
+
+#### Response
+
+```json
+{
+  "url": "https://s3.aws.com/..."
+}
+```
+
+## 5\. Worker – BullMQ Processor
+
+### Key Settings
+
+- Concurrency: 1–3 (based on DB load tolerance)
+- Attempts: 3 with exponential backoff, use Jitter mechenism
+- Job timeout: generous, e.g., 10 minutes
+
+### Worker Steps
+
+#### 1\. --> Fetch export record
+
+Validate it is still valid (PENDING).
+
+#### 2\. --> Mark PROCESSING
+
+#### 3\. --> Build query based on type and filters
+
+#### 4\. --> Initiate S3 Multipart Upload
+
+```js
+const multipart \= await s3.createMultipartUpload({
+Bucket,
+Key,
+ContentType: "text/csv"
+}).promise();
+```
+
+#### 5\. Fetch data in batches (500 rows)
+
+Use cursor-based pagination (no OFFSET).
+
+#### 6\. Convert each batch to CSV and upload as part
+
+Upload:
+
+```js
+uploadPart({
+  PartNumber,
+  UploadId,
+  Body: csvChunk,
+});
+```
+
+#### 7\. Track `row_count` for progress
+
+#### 8\. Complete multipart upload
+
+```js
+s3.completeMultipartUpload({ ... })
+```
+
+#### 9\. Mark COMPLETED \+ store s3_key
+
+#### 10\. If delivery_mode \= EMAIL → send email
+
+Email contains:
+
+- "Your CSV export is ready"
+- A link to `GET /exports/:id/downloadEmail` OR direct signed URL (24h TTL)
+
+## 6\. Frontend Flow
+
+#### User clicks Export
+
+1. Call `POST /exports/csv`
+2. Show inline “Preparing your CSV...”
+
+#### Polling
+
+- Call `GET /exports/:id` every 5 seconds
+
+#### When Completed
+
+- If **BROWSER**: call `/download` → download file immediately
+- If **EMAIL**: show `"Your export is large. We'll email the link."`
+
+## 7\. Additional Considerations
+
+#### 7.1 Queue Tuning
+
+- Concurrency kept small to avoid DB overload
+- Tune Redis connection max retries
+
+#### 7.2 S3 Lifecycle
+
+Auto-delete old files:
+
+- e.g., Delete after **7 days**
+- DB row moves to `EXPIRED`
+
+#### 7.3 Security
+
+- Validate `user_id` on every request
+- Do NOT expose S3 key directly
+- Presigned URL must expire fast (5–15 minutes)
+
+#### 7.4 Observability
+
+Log events:
+
+- Export requested
+- Job started
+- Multipart upload parts count
+- Job completed
+- Job failed
+
+Add metrics:
+
+- Time taken per export
+- Rows processed
+- Failures
+
+## 8\. Delivery Mode Enforcement
+
+#### Rule
+
+**If total rows \<= 5000 → delivery_mode \= 'BROWSER'
+Else (total rows \> 5000\) → delivery_mode \= 'EMAIL'**
+
+#### Applied At
+
+- Core API during `POST /exports/csv`
+- Using fast `COUNT(*)` query
+- Worker never changes delivery mode
+
+#### Both modes use full async flow
+
+- Record created
+- Job dispatched
+- Worker generates CSV
+- S3 upload
+- Status transitions
+- Only last-mile delivery differs

@@ -1,0 +1,366 @@
+---
+title: "RESTful API Guidelines"
+description: "A practical set of conventions for designing consistent RESTful APIs: routes, filtering and sorting, nested resources, actions, versioning and bulk operations."
+date: "2023-09-17"
+category:
+  - Backend
+tags:
+  - API
+  - REST
+  - Routes
+  - Guidelines
+  - Design
+coverImage: "/images/blog/restful-api-guidelines.jpg"
+coverAlt: "Glowing circuit-style diagram with the word APIs at its centre"
+featured: false
+status: published
+---
+## RESTful API Methods and Routes
+
+Let's assume that we are developing our RESTful APIs around resource users.
+
+## Basic CRUD Operations
+
+Create: **POST /users**  
+Read: **GET /users/\{id\}**  
+Update: **PUT /users/\{id\}**  
+Delete: **DELETE /users/\{id\}**  
+Partially update: **PATCH /users/\{id\}**
+
+---
+
+## Collection Operations
+
+Get all resources: **GET /users**  
+Filtered resource list: **GET /users?filter=\{criteria\}**  
+Sort resource list: **GET /users?sort=\{criteria\}**  
+Paginated resource list: **GET /users?page=\{page\}\&pageSize=\{pageSize\}**
+
+You can use a **descriptive path segment** like "recent-activity" to indicate that you want to retrieve a list of users based on their recent activity on the platform.
+
+**GET /users/recent-activity?filter=\{criteria\}**
+
+This path segment can make the URL more expressive and user-friendly, especially when you want to retrieve a list of resources segregated in a certain way.  
+_Please not that path segments shall not be confused with category based filters_
+
+**Filter Types for the Criteria**
+
+- **Range Filters**: These filters allow you to specify a range of values for a particular attribute.  
+  Examples include:
+- **Date Range**: Filtering data within a specific date or date range.
+- **Size Range**: Filtering items based on size (e.g., clothing, file size, etc.).
+
+- **Search Filters**: Search filters are used when you want to perform partial matching or fuzzy searching. This can involve operators like "%," which are commonly found in SQL's LIKE clause. Examples include:
+- **Keyword Search**: Searching for items containing specific keywords.
+- **Partial String Match**: Finding items that partially match a given string.
+
+- **Exact Match Filters**: These filters are used when you want to filter data based on an exact and precise match. Examples include:
+- **Exact Value Match**: Selecting items with attributes matching a specific value exactly.
+- **Exact ID Match**: Filtering based on unique identifiers or primary keys.
+
+- **Category Filters**: Filtering data based on predefined categories or classifications.
+
+- **Boolean Filters**: Filtering based on binary (true/false) attributes.
+- **Numeric Filters**: Filtering based on numerical attributes.
+
+- **Custom Filters**: Depending on your data and requirements, you may need custom filters tailored to your specific needs.
+
+- **Multi-Select Filters**: Filters that allow users to select multiple values simultaneously.
+
+- **Geospatial Filters**: Filters that consider geographic attributes like location, distance, or proximity.
+
+### Filters Example
+
+```json
+{
+  "search": {
+    "firstName": "sam",
+    "lastName": "sam"
+  },
+  "range": {
+    "date": {
+      "start": "2023-01-01",
+      "end": "2023-10-01"
+    }
+  },
+  "exactMatch": {
+    "employeeID": 12345
+  },
+  "category": {
+    "productType": "Electronics"
+  },
+  "boolean": {
+    "isActive": true
+  },
+  "numeric": {
+    "price": {
+      "min": 50,
+      "max": 100
+    }
+  },
+  "custom": {
+    "customFilter1": "customValue1",
+    "customFilter2": "customValue2"
+  },
+  "multiSelect": {
+    "tags": ["tag1", "tag2"]
+  },
+  "geospatial": {
+    "location": {
+      "latitude": 37.7749,
+      "longitude": -122.4194
+    },
+    "radius": 10
+  }
+}
+```
+
+### Sorts Example
+
+```json
+{
+  "createdAt": "asc",
+  "firstName": "desc"
+}
+```
+
+---
+
+## Nested Resources
+
+Access a resource within another resource:  
+**GET /users/\{userId\}/posts**  
+**GET /schools/\{schoolId\}/students/\{studentId\}**  
+**GET /users/\{userId\}/subscriptions**
+
+---
+
+## Action Endpoints
+
+Custom actions or operations:  
+POST **/users/\{id\}/activate**  
+POST **/products/\{id\}/add**  
+POST **/tasks/\{id\}/complete**
+
+---
+
+## Batch Operations
+
+Perform multiple operations in a single request: **POST /batch**
+
+```json
+POST /batch
+Content-Type: application/json
+
+{
+  "requests": [
+    {
+      "method": "POST",
+      "endpoint": "/tasks",
+      "body": {
+        "title": "Task 1",
+        "description": "This is task 1."
+      }
+    },
+    {
+      "method": "POST",
+      "endpoint": "/tasks",
+      "body": {
+        "title": "Task 2",
+        "description": "This is task 2."
+      }
+    },
+    {
+      "method": "POST",
+      "endpoint": "/tasks",
+      "body": {
+        "title": "Task 3",
+        "description": "This is task 3."
+      }
+    },
+    {
+      "method": "PATCH",
+      "endpoint": "/tasks/123", // Assuming task with ID 123 exists
+      "body": {
+        "status": "completed"
+      }
+    }
+  ]
+}
+
+```
+
+---
+
+## Metadata and Schema
+
+Access resource metadata or schema information:  
+**GET /users/metadata**
+
+When a client makes a GET request to /users/metadata, the server might respond with metadata information about the "Users" resource. This metadata can include details about the resource's fields, data types, and other relevant information. Here's a simplified example response:
+
+```json
+{
+  "resource": "Users",
+  "description": "Information about registered users",
+  "fields": [
+    {
+      "name": "id",
+      "type": "integer",
+      "description": "Unique user identifier"
+    },
+    {
+      "name": "username",
+      "type": "string",
+      "description": "User's username"
+    },
+    {
+      "name": "email",
+      "type": "string",
+      "description": "User's email address"
+    },
+    {
+      "name": "created_at",
+      "type": "datetime",
+      "description": "Date and time when the user was created"
+    }
+  ]
+}
+```
+
+**GET /users/schema**
+
+The schema endpoint is similar to the metadata endpoint but focuses more on the structure and validation rules for creating or updating resources. Here's a simplified example response for a "Users" schema:
+
+```json
+{
+  "resource": "Users",
+  "fields": {
+    "id": {
+      "type": "integer",
+      "required": true
+    },
+    "username": {
+      "type": "string",
+      "maxLength": 50,
+      "minLength": 5,
+      "pattern": "^[a-zA-Z0-9_]+$"
+    },
+    "email": {
+      "type": "string",
+      "format": "email"
+    },
+    "created_at": {
+      "type": "datetime",
+      "readOnly": true
+    }
+  }
+}
+```
+
+---
+
+## Authentication and Authorization
+
+Authentication and authorization endpoints, /me, /login, /logout, /token/renew
+
+**POST /login**
+
+This endpoint is used to request an authentication token, often in the form of a JWT (JSON Web Token), OAuth token, or other token types. The client typically sends credentials (username and password or other authentication details) in the request body, and the server responds with a token if the credentials are valid.
+
+**POST /token/renew**
+
+In OAuth2 or similar systems, this endpoint may be used to renew an expiring access token by exchanging a refresh token for a new access token. It helps maintain the user's session without requiring frequent logins.
+
+**GET /me**
+
+This endpoint allows a user who is authenticated to access their own data. For example, if you have a user profile system, a request to /me would return the profile information of the currently authenticated user. This simplifies the API request, as the user doesn't need to provide their own user ID; the server identifies the user based on their authentication token.
+
+**POST /logout**
+
+When a user logs out or their session expires, this endpoint is used to invalidate the authentication token or session on the server. It prevents further access to protected resources using the token.
+
+---
+
+## Search
+
+Full-text search: **GET /users?q=\{query\}**
+
+---
+
+## Versioning
+
+API versioning: **/v1/users, /v2/users**
+
+---
+
+## Bulk Operations
+
+Bulk create, update, or delete
+
+**POST /users/bulk**
+
+```json
+POST /users/bulk
+Content-Type: application/json
+
+[
+  { "name": "User 1", "email": "user1@example.com" },
+  { "name": "User 2", "email": "user2@example.com" }
+]
+
+```
+
+**PUT /users/bulk**
+
+```json
+PUT /users/bulk
+Content-Type: application/json
+
+[
+  { "id": 1, "price": 19.99 },
+  { "id": 2, "price": 24.99 }
+]
+
+```
+
+**DELETE /users/bulk**
+
+```json
+DELETE /users/bulk
+Content-Type: application/json
+
+[
+  { "id": 1 },
+  { "id": 2}
+]
+
+```
+
+**POST /users/bulk-action**
+
+```json
+POST /users/bulk-action
+Content-Type: application/json
+
+{
+  "action": "assign",
+  "userId": 5,
+  "taskIds": [101, 102, 103]
+}
+
+```
+
+---
+
+_This page is presented to establish consistent standards for API development, offering guidelines, best practices, and recommendations to support quality and coherence in API initiatives._
+
+_The information provided here is intended for internal use by API development teams. External distribution or publication is subject to prior authorization._
+
+_This page will be updated periodically to incorporate changes in technology, industry standards, and best practices. API teams are encouraged to refer to the latest version regularly to ensure alignment with current standards._
+
+_Efforts have been made to ensure the accuracy and completeness of this page content._
+
+_For questions, clarifications, or suggestions, please reach out to your immediate officer._
+
+_By accessing this page, you acknowledge your understanding of its purpose and agree to its terms of use._

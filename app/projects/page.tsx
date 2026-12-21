@@ -28,6 +28,9 @@ export default function ProjectsPage() {
             description="Products I have led and delivered — the problem, my role, the technology and the outcomes."
           />
           <ProjectsGrid projects={getAllProjectMetas()} />
+          <p className="mt-12 text-center text-sm text-slate-500 dark:text-slate-400">
+            These projects were delivered while I was employed at a previous company. Confidential details are omitted.
+          </p>
         </div>
       </div>
     </>

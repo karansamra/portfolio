@@ -1,0 +1,264 @@
+---
+title: "Multi-Worker Scanning: Running Scheduled Jobs Across Replicas"
+description: "Why background scanners process the same rows twice once they run on several replicas, and how locks, queues and idempotent workers prevent it."
+date: "2026-08-10"
+category:
+  - System Design
+  - Backend
+tags:
+  - Kubernetes
+  - Background Jobs
+  - Scheduler
+  - Queue
+  - Idempotency
+coverImage: "/images/blog/multi-worker-scanning.jpg"
+coverAlt: "Illustration of data flowing from a scheduler through queues into multiple workers"
+featured: true
+status: published
+---
+## 1. The Rule
+
+**A background job that scans for work and runs on more than one replica will scan the same rows more than once, unless you explicitly design against it.**
+
+Kubernetes does not run your scheduler once. It runs it once **per pod**. If a Deployment has `replicas: 3`, you get three independent Node.js processes, each with its own memory, its own event loop, and its own copy of any variable your loop uses to track progress (e.g. `let lastProcessedId = 0`). None of the three pods know the other two exist.
+
+```
+Kubernetes Deployment (replicas = 3)
+┌─────────────────────────────────────────────────┐
+│      Pod 1          Pod 2          Pod 3        │
+│   Node.js         Node.js         Node.js       │
+│  Scanning Loop   Scanning Loop   Scanning Loop  │
+└─────────────────────────────────────────────────┘
+```
+
+If all three pods run the same query at roughly the same time:
+
+```sql
+SELECT * FROM users WHERE snapshot_required = true ORDER BY id LIMIT 100;
+```
+
+...they get the same 100 rows and publish the same 100 messages. This is not a bug in Kubernetes or in your code — it is the expected behavior of running independent copies of a process that was never told to coordinate.
+
+Apply this rule to **every** interval-based scanner, cron job, or polling loop that queries a database or an external system for "what needs to be done." Any component that discovers work by actively querying for it must be designed for multi-replica safety before it goes to production.
+
+## 2. Required Architecture: Scheduler → Queue → Worker
+
+Do not build a single component that both discovers and executes work. Split responsibility into three parts.
+
+```
+┌───────────┐        ┌────────────────┐        ┌─────────────┐
+│ Scheduler │ ─────► │  Message Queue │ ─────► │   Workers   │
+│ (discover)│        │ (buffer/route) │        │  (execute)  │
+└───────────┘        └────────────────┘        └─────────────┘
+```
+
+```markdown
+| Component | Responsibility                                              | Must never do                                                             |
+| --------- | ----------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Scheduler | Find eligible records, publish one message per unit of work | Business logic, external API/blockchain calls, DB writes of business data |
+| Queue     | Hold messages reliably, redeliver on failure                | Act as the system of record for business data                             |
+| Worker    | Fetch fresh data, run business logic, persist the result    | Discover new work on its own                                              |
+```
+
+Reference example used throughout this document — a **daily token-holding snapshot** job: every night, find users eligible for a snapshot, read their current balance, and persist a dated row so month-end yield can be calculated from the accumulated rows.
+
+```
+Cron (23:50 daily, one run per day)
+        │
+        ▼
+Snapshot Producer          ← discovers work
+• queries eligible users + assets
+• publishes one job per (user, asset)
+        │
+        ▼
+Queue: daily-snapshot      ← buffers & distributes
+        │
+   ┌────┼────┐
+   ▼    ▼    ▼
+Snapshot Worker (×N)       ← executes the work
+• reads current balance
+• upserts the daily snapshot row
+```
+
+Why the split is mandatory, not optional:
+
+- If the scheduler also executed the work, a crash mid-run leaves you unable to tell what was and wasn't done.
+- Discovery and execution have different costs. Discovery is a cheap query; execution can involve external calls and writes. Scaling them together wastes resources.
+- The queue absorbs bursts. The scheduler finishes in milliseconds; workers scale independently based on backlog.
+
+## 3. Scheduler Rules
+
+1. The scheduler only queries for eligible work and publishes messages. It never performs the business operation itself.
+2. Do not track progress in a process-local variable (`let lastId = 0`). Every pod has its own copy — track progress in the database or Redis instead.
+3. Choose one of the two coordination mechanisms below before deploying a scheduler with more than one replica.
+
+### 3.1. Distributed Lock (default choice)
+
+Use a short-lived distributed lock scoped to the run, keyed by date (or by whatever makes the run unique):
+
+```
+lock:daily-snapshot:<snapshot-date>
+```
+
+Every replica's cron fires. Whichever replica acquires the lock runs the discovery query and publishes messages. Every other replica fails to acquire the lock and exits immediately.
+
+```markdown
+Pod 1 cron fires ──► acquire lock ──► SUCCESS ──► query + publish
+Pod 2 cron fires ──► acquire lock ──► FAILS ──► skip, return
+Pod 3 cron fires ──► acquire lock ──► FAILS ──► skip, return
+```
+
+This achieves exactly one discovery pass per run without a separately pinned "leader" deployment. Use this for the vast majority of scheduled jobs.
+
+### 3.2. Claim-Based Concurrent Discovery (only when the lock is the bottleneck)
+
+Do not reach for this by default. Only move to this pattern when you have measured evidence that a single-replica discovery scan cannot finish inside its window — e.g. the eligible set is large enough that one query takes too long, or you are missing processing windows.
+
+Instead of electing one winner, let every replica scan concurrently and let the database guarantee no two replicas claim the same row, using `SELECT ... FOR UPDATE SKIP LOCKED` plus a claims table. Supported natively by PostgreSQL (9.5+), MySQL (8.0+), and Oracle; on SQL Server use `WITH (UPDLOCK, ROWLOCK, READPAST)` for the same effect.
+
+```sql
+BEGIN;
+
+SELECT id
+FROM eligible_records
+WHERE status = 'pending'
+  AND NOT EXISTS (
+    SELECT 1 FROM snapshot_claims c
+    WHERE c.record_id = eligible_records.id
+      AND c.snapshot_date = CURRENT_DATE
+  )
+ORDER BY id
+FOR UPDATE SKIP LOCKED
+LIMIT 500;
+
+-- same transaction: persist the claim + the batch of work atomically
+INSERT INTO snapshot_claims (record_id, snapshot_date, batch_id)
+SELECT id, CURRENT_DATE, :batch_id FROM claimed_rows
+ON CONFLICT DO NOTHING;
+
+COMMIT;
+```
+
+Two requirements make this safe:
+
+- **`SKIP LOCKED`** returns the next N unlocked rows instead of blocking. Two replicas running this at the same instant get disjoint batches.
+- **The claims table** is required in addition to the row lock, not instead of it. Row locks release on commit, so a later query needs a durable record of what was already claimed. The `NOT EXISTS` check and the claim insert must run in the **same transaction** as the row lock — otherwise a row can end up marked "claimed" with no work item ever created for it.
+
+```
+Pod A                              Pod B
+BEGIN                              BEGIN
+SELECT ... FOR UPDATE              SELECT ... FOR UPDATE
+  SKIP LOCKED LIMIT 500              SKIP LOCKED LIMIT 500
+→ rows 1–500                       → rows 501–1000 (disjoint —
+INSERT INTO snapshot_claims           A's rows are already locked)
+COMMIT                             INSERT INTO snapshot_claims
+                                    COMMIT
+```
+
+This requires a claims table, a batch/work-item table, and strict transaction discipline. Do not adopt it speculatively — treat the distributed lock as the default and this as the escalation path.
+
+## 4. Worker Rules
+
+1. Workers pull work from the queue; they never discover work on their own.
+2. Adding worker replicas directly increases throughput with no coordination logic required — the queue guarantees one delivery target per message.
+3. Every worker must be safe to run twice on the same message (see Section 6).
+
+## 5. Queue Guarantee: At-Least-Once, Not Exactly-Once
+
+Every mainstream queue — BullMQ, SQS, RabbitMQ, Kafka, Pub/Sub — guarantees **at-least-once delivery**, not exactly-once. Design for this; do not assume otherwise.
+
+If a worker writes to the database and then crashes before acknowledging the message, the queue cannot tell whether the write happened. It assumes the message failed and redelivers it once the visibility timeout expires:
+
+```markdown
+Receive Message ──► Read Balance ──► Store Snapshot ──► ❌ crash before ack
+
+Queue ──► Worker 1 ──► ❌ crash before ack
+Queue waits for visibility timeout...
+Queue ──► Worker 2 ──► receives the same message again
+```
+
+Treat duplicate delivery as a normal, expected event — not an edge case — caused by worker crashes, deploy rollouts, visibility timeouts, network blips, or a manual replay of failed jobs.
+
+## 6. Idempotency: Implement All Three Layers
+
+Do not rely on a single idempotency check. Implement all three layers below; each one catches what the previous layer might miss.
+
+```markdown
+| Layer          | Mechanism                                                                         | Protects against                                                           | Runs in                         |
+| -------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------- |
+| 1. Discovery   | Distributed lock keyed by date, OR `SELECT FOR UPDATE SKIP LOCKED` + claims table | Multiple replicas running/claiming the same discovery work on the same day | Producer, before querying       |
+| 2. Queueing    | Deterministic `jobId`, e.g. `snapshot-{userId}-{assetId}-{date}`                  | The same (user, asset, date) job being added to the queue twice            | Producer, when creating the job |
+| 3. Persistence | Database upsert on the unique key `(userId, assetId, snapshotDate)`               | A redelivered message creating a second row                                | Worker, on write                |
+```
+
+```markdown
+Duplicate scheduler run ──► Layer 1: lock not acquired → skipped
+Duplicate queue message ──► Layer 2: same jobId, not re-queued → skipped
+Duplicate worker execution ──► Layer 3: upsert on unique key → same row
+```
+
+Each layer guards a different failure mode and they are cheap to combine. If the lock fails (a Redis blip, a TTL edge case), the deterministic `jobId` catches it. If a job is queued twice anyway, the unique constraint makes the write idempotent regardless.
+
+**Idempotency does not mean the operation executes only once.** It means the business result is correct no matter how many times it executes. A worker processing the same message twice is fine — the second upsert overwrites the same row instead of creating a duplicate.
+
+### 6.1. Failure Walkthrough — Why Layer 3 Is Non-Negotiable
+
+```
+Queue                Worker 1                          Worker 2
+  │──deliver job────►│
+  │                  │ fetch balance from chain
+  │                  │ upsert snapshot          ✅ saved
+  │                  │ ❌ crashes before ack
+  │◄── visibility timeout expires ──────────────────────►│
+  │──redeliver same job─────────────────────────────────►│
+  │                                                      │ upsert same
+  │                                                      │ (userId, assetId, date)
+  │                                                      │ → row updated, not duplicated
+  │◄─────────────────────────────── ack ─────────────────│
+```
+
+Without the unique-key upsert, this exact sequence — worker succeeds, crashes before acking, message redelivers — silently creates a second row for the same user on the same day, skewing any downstream average calculation. With it, the redelivery is a harmless no-op.
+
+## 7. Scaling: Match the Fix to the Bottleneck
+
+Identify which component is behind before adding replicas. Do not default to "add more replicas" without checking the symptom against this table.
+
+```markdown
+| Symptom                                                                      | Action                                                                                                                          |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| API latency climbing under user traffic                                      | Scale API replicas. Not the scheduler.                                                                                          |
+| Queue depth growing while workers sit idle                                   | Scale worker replicas. Not the scheduler.                                                                                       |
+| Scheduler genuinely can't discover work fast enough (rare, high-volume only) | Move from a single lock to claim-based concurrent discovery (Section 3.2). Do not just bump replica count with no coordination. |
+```
+
+For the majority of systems, the correct target is: **one coordinated discovery pass → one queue → N workers → idempotent writes.** Only reach for leader election, table partitioning, or sharded schedulers when you can point at metrics — queue depth, discovery latency, missed windows — that justify it.
+
+## 8. Mistakes to Avoid
+
+```markdown
+| Mistake                                                        | Why it bites you                                                                    | Fix                                                                        |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Scheduler logic runs inside every API replica                  | Scaling the API silently scales duplicate discovery too                             | Keep discovery logic in its own producer/cron, decoupled from API scaling  |
+| Progress tracked in a local variable (`let lastId = 0`)        | Every pod has its own copy — no shared state, no real progress tracking             | Track progress in the database or Redis, not process memory                |
+| Scheduler does the full business operation itself              | Couples cheap discovery to expensive execution; failures are harder to recover from | Scheduler only discovers + publishes; workers do the real work             |
+| Assuming "I use a queue, so there are no duplicates"           | Queues guarantee delivery, not uniqueness                                           | Design every worker to tolerate redelivery                                 |
+| No uniqueness enforced at the database layer                   | Multiple workers racing can both "succeed" and create two records                   | Use a unique constraint + upsert, not just an application-level check      |
+| Scaling the scheduler when workers are actually the bottleneck | Wastes infrastructure spend, doesn't fix the real slowdown                          | Check queue depth and worker throughput before touching scheduler replicas |
+```
+
+## 9. Implementation Checklist
+
+Complete every item before deploying a multi-replica scanning job to production.
+
+```markdown
+| Step | Task                                                                                                                  | Owner       |
+| ---- | --------------------------------------------------------------------------------------------------------------------- | ----------- |
+| 1    | Confirm the job is split into Scheduler → Queue → Worker; no component does both discovery and execution              | Backend Dev |
+| 2    | Remove any progress tracking from in-process variables; move it to DB/Redis                                           | Backend Dev |
+| 3    | Add a distributed lock keyed by run date around the discovery query                                                   | Backend Dev |
+| 4    | If discovery volume requires it, replace the lock with `SELECT FOR UPDATE SKIP LOCKED` + a claims table (Section 3.2) | Backend Dev |
+| 5    | Generate a deterministic `jobId` for every published message                                                          | Backend Dev |
+| 6    | Add a unique constraint on the business key the worker writes to, and use upsert (not insert) on write                | Backend Dev |
+| 7    | Verify the worker produces the same result if the same message is delivered twice                                     | Backend/QA  |
+| 8    | Confirm scaling runbooks reference queue depth / worker throughput, not scheduler replica count, for backlog issues   | Lead Dev    |
+```

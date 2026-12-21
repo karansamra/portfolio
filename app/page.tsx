@@ -7,7 +7,8 @@ import CallToAction from "@/components/sections/CallToAction";
 import FeaturedProjects from "@/components/projects/FeaturedProjects";
 import FeaturedBlogPosts from "@/components/blog/FeaturedBlogPosts";
 import ResponsiveImage from "@/components/shared/ResponsiveImage";
-import { getAbout, getExpertise } from "@/lib/profile";
+import Testimonials from "@/components/sections/Testimonials";
+import { getAbout, getExpertise, getTestimonials } from "@/lib/profile";
 import { yearsOfExperience } from "@/lib/profile-stats";
 import { getFeaturedPosts, getAllPosts } from "@/lib/blog";
 import { getFeaturedProjects } from "@/lib/projects";
@@ -65,6 +66,7 @@ export default function HomePage() {
       />
       <Expertise groups={expertise} />
       <FeaturedProjects projects={getFeaturedProjects(3)} />
+      <Testimonials items={getTestimonials()} tinted />
       <FeaturedBlogPosts posts={getFeaturedPosts(3)} />
       <CallToAction availability={site.availability} />
     </>

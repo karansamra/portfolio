@@ -1,0 +1,325 @@
+---
+title: "Dashboard Analytics Architecture"
+description: "A scalable architecture for dashboard analytics: event-driven processing, a dedicated analytics service and database, and pre-computed rollups."
+date: "2025-12-11"
+category:
+  - System Design
+tags:
+  - Analytics
+  - Event-Driven
+  - Data Rollups
+  - Real-Time Dashboards
+coverImage: "/images/blog/dashboard-analytics-architecture.jpg"
+coverAlt: "A person pointing at a business analytics dashboard on a curved monitor"
+featured: false
+status: published
+---
+## 1\. Overview
+
+Modern software platforms require fast, accurate, and visually rich dashboards that reflect real-time system activity. These dashboards generally aggregate data from multiple operational entities \- such as users, sessions, transactions, events, and logs \- and transform them into daily, hourly, or near-real-time analytics.
+
+A well-designed analytics system must ensure:
+
+- No performance impact on production systems
+- Clean separation of analytical workload
+- Real-time and scheduled consistency
+- Scalability as data volume grows
+- Flexibility to build multiple dashboards from the same analytical layer
+
+## 2\. High-Level Architectural Principles
+
+### 2.1. Event-Driven Processing
+
+All important model/entity changes generate events (e.g., _CaseUpdated_, _MessageReceived_, _UserStatusChanged_) that are pushed into a queue (SQS, Kafka, Pub/Sub, etc.).  
+This allows:
+
+- Decoupling analytics from production
+- Guaranteed processing even during traffic spikes
+- Order-preserved, retry-safe updates
+
+### 2.2. Dedicated Analytics Service
+
+A separate microservice (Lambda, container, or serverless app) processes events, performs consolidation, and writes results into an analytics database.
+
+It should run:
+
+- **Event-based processing:** near real-time updates
+- **Batch scheduler:** e.g., daily roll-up jobs \- This ensures the analytics layer remains accurate at all times.
+  - Compare event-driven counts vs raw DB counts
+  - Fix discrepancies
+  - Recompute final metrics
+  - Finalize daily aggregates
+  - Mark final rollup complete
+  - Remove logs older than configured retention (e.g., \>180 days)
+
+### 2.3. Separate Analytics Database
+
+For dashboards and aggregations, the industry best practice is to use a **separate DB instance** with schemas optimized for:
+
+- Rollups
+  - **Rollups** are _summaries of data over a fixed time window_ \- typically **hourly, daily, weekly, or monthly**.
+  - For example: How many calls happened today?
+- pre-computed metrics
+  - **Pre-computed metrics** are _aggregations computed ahead of time_ but **not tied to a time window**.
+  - They represent **categorical** **summaries**, often across multiple entities.
+  - For example: How many cases fall under each complaint category?
+- historical storage
+  - **Historical storage** refers to keeping long-term, raw or semi-raw data so the system can reconstruct past behavior, run backfills, validate metrics, and generate new types of analytics in the future.
+  - It is the **source of truth archive** that preserves what actually happened in the system.
+  - For example: Original event logs
+- analytical queries
+  - **Analytical queries** are database queries designed to explore patterns, trends, summaries, and insights across large datasets.
+  - For example: How many calls per hour for the last 7 days? Top 10 hospitals with missed calls
+
+This avoids slowing down the production database.
+
+Depending on scale, options include:
+
+- PostgreSQL (OLTP \+ OLAP hybrid)
+
+  - Your normal relational database. Great for transactions, but also capable of analytics _if you design it properly_.
+  - Works well for rollups \+ pre-computed metrics
+  - Use When \- Analytics volume is moderate
+
+- ClickHouse
+
+  - A high-performance, open-source **columnar analytical database**.
+  - Designed specifically for analytics, dashboards, time-series, and logs.
+  - Extremely fast for reads (10–100x faster than PostgreSQL for analytics)
+  - Handles billions of rows effortlessly
+  - Great for dashboards that scan huge datasets
+  - Compression is fantastic (storage cost drops heavily)
+  - Built for real-time analytics
+
+## 3\. Data Flow Summary
+
+1. **Core Operational DB** → records raw entity data
+2. **Event Generation** → every change emits an event
+3. **Message Queue** → ensures controlled ingestion
+4. **Analytics Processor** → consumes events, computes metrics
+5. **Analytics DB** → stores day-wise, hour-wise, or entity-wise metrics
+6. **Dashboards** → fetch pre-computed metrics via lightweight APIs
+
+<Figure src="/images/blog/dashboard-analytics-architecture/analytics-implementation-flow.png" alt="Analytics Implementation Flow" width={2081} height={3625} />
+
+## 4\. Types of Consolidations
+
+Dashboards often require different types of consolidations to provide meaningful insights. Below are the consolidation types with their corresponding schema designs.
+
+### 4.1. Daily Aggregations
+
+Daily aggregations provide day-level summaries for primary entities and user activities.
+
+Examples:
+
+- Total cases per day
+- Total new clients
+- Total revenue by day
+- User activity metrics per day
+
+**Schema: Daily Entity Stats**
+
+Daily summary for any primary entity (orders, cases, tasks, tickets, etc.)
+
+```sql
+CREATE TABLE daily_entity_stats (
+ date DATE PRIMARY KEY,
+ total_created INTEGER NOT NULL DEFAULT 0,
+ total_closed INTEGER NOT NULL DEFAULT 0,
+ total_escalated INTEGER NOT NULL DEFAULT 0,
+ total_updated INTEGER NOT NULL DEFAULT 0,
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+```
+
+**Schema: Daily User Activity Stats**
+
+Tracks how many actions users performed each day.
+
+```sql
+CREATE TABLE daily_user_activity_stats (
+ date DATE NOT NULL,
+ user_id UUID NOT NULL,
+ actions_count INTEGER NOT NULL DEFAULT 0,
+ active_minutes INTEGER NOT NULL DEFAULT 0,
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    PRIMARY KEY (date, user\_id)
+
+);
+```
+
+### 4.2. Hourly Aggregations
+
+Hourly aggregations provide granular time-series data for entities that change frequently.
+
+Examples:
+
+- Call volume by hour
+- User activity by hour
+- Channel activity trends
+- Event frequency by hour
+
+**Schema: Hourly Activity Stats**
+
+Hourly-level metrics for any entity that changes frequently.
+
+```sql
+CREATE TABLE hourly_activity_stats (
+ hour_timestamp TIMESTAMPTZ NOT NULL,
+ entity_id UUID NULL,
+ events_count INTEGER NOT NULL DEFAULT 0,
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    PRIMARY KEY (hour\_timestamp, entity\_id)
+
+);
+```
+
+### 4.3. Categorical Summary Tables
+
+Categorical summary tables store pre-computed breakdowns for categories, types, outcomes, tags, and status changes.
+
+Examples:
+
+- Top outcomes
+- Top complaint categories
+- Issue type breakdowns
+- Status change patterns
+- Event type distributions
+
+**Schema: Category Breakdown Stats**
+
+These store pre-computed breakdowns for categories, types, outcomes, tags, etc.
+
+```sql
+CREATE TABLE category_breakdown_stats (
+ date DATE NOT NULL,
+ category_type TEXT NOT NULL,
+ count INTEGER NOT NULL DEFAULT 0,
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    PRIMARY KEY (date, category\_type)
+
+);
+```
+
+Works for:
+
+- Issue types
+- Order types
+- Ticket priority breakdown
+- Complaint categories
+
+**Schema: Status Change Stats**
+
+Tracks how often items move to each lifecycle state.
+
+```sql
+CREATE TABLE status_change_stats (
+ date DATE NOT NULL,
+ status TEXT NOT NULL,
+ count INTEGER NOT NULL DEFAULT 0,
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    PRIMARY KEY (date, status)
+
+);
+```
+
+**Schema: Event Type Stats**
+
+Captures how many events of each type happen daily.
+
+```sql
+CREATE TABLE event_type_stats (
+ date DATE NOT NULL,
+ event_type TEXT NOT NULL,
+ count INTEGER NOT NULL DEFAULT 0,
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    PRIMARY KEY (date, event\_type)
+
+);
+```
+
+### 4.4. Entity Performance Metrics
+
+Entity performance tables track performance metrics for users, teams, branches, vendors, partners, and other entities.
+
+Examples:
+
+- Most active teams
+- Agent performance metrics
+- Vendor performance tracking
+- Branch performance analysis
+
+**Schema: Entity Performance Stats**
+
+Tracks performance metrics of any entity - user, team, branch, vendor, partner.
+
+```sql
+CREATE TABLE entity_performance_stats (
+ date DATE NOT NULL,
+ entity_id UUID NOT NULL,
+ actions_completed INTEGER NOT NULL DEFAULT 0,
+ actions_failed INTEGER NOT NULL DEFAULT 0,
+ avg_processing_time INTEGER NULL,
+ escalations INTEGER NOT NULL DEFAULT 0,
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    PRIMARY KEY (date, entity\_id)
+
+);
+```
+
+This structure works for:
+
+- Agent performance
+- Team performance
+- Vendor performance
+- Branch performance
+
+### 4.5. Historical Event Storage (Optional)
+
+Historical event storage is useful for systems needing backfill, auditing, BI reports, or ML models.
+
+**Schema: Event Logs**
+
+This is useful for systems needing backfill, auditing, BI reports, or ML models.
+
+```sql
+CREATE TABLE event_logs (
+ id BIGSERIAL PRIMARY KEY,
+ entity_id UUID NULL,
+ entity_type TEXT NOT NULL,
+ event_type TEXT NOT NULL,
+ payload JSONB NOT NULL,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+```
+
+## 5\. Frontend Dashboard Layer
+
+Dashboards should:
+
+- Never run heavy queries directly
+- Always load pre-consolidated metrics
+- Refresh periodically (e.g., every 5–10 seconds for live dashboards)
+  - Every 5–10 seconds is enough because:
+    - Metrics update frequently, but not every millisecond
+    - Polling avoids maintaining live socket connections
+    - Easier to scale horizontally
+    - Dashboard remains smooth and silent
+- SSE for High-Frequency Charts
+  - If certain charts need more “live” updates (e.g., active call count), use SSE.
+- WebSockets \- Not Recommended for GV
+  - Too heavy unless you’re building a live chat UI.
+
+## 6\. The Benefits We Have with This Architecture
+
+- Zero load on primary DB
+- Consistent, fast dashboards
+- Scale with future data volume
+- Extensible for new charts without reworking the core system
+- Safe, controlled processing using queues

@@ -39,7 +39,18 @@ export interface ExpertiseGroup {
 
 export interface EducationContent {
   education: { institution: string; degree: string; field: string; period: string }[];
-  certifications: { name: string; issuer: string; year: number; url: string }[];
+  certifications: {
+    name: string;
+    issuer: string;
+    /** Omit when unknown. */
+    year?: number;
+    /** Public verification link (optional). */
+    url?: string;
+    /** Optional certificate image (public path) shown as a thumbnail. */
+    image?: string;
+    imageWidth?: number;
+    imageHeight?: number;
+  }[];
 }
 
 /**
@@ -58,6 +69,16 @@ export const getAbout = cache((): AboutContent => {
   };
 });
 
+export interface Testimonial {
+  name: string;
+  role: string;
+  /** Relationship and source, e.g. "Client · Recommendation on LinkedIn, February 2021". */
+  context: string;
+  /** One string per paragraph. */
+  quote: string[];
+}
+
+export const getTestimonials = (): Testimonial[] => readJson<Testimonial[]>("profile/testimonials.json");
 export const getExpertise = (): ExpertiseGroup[] => readJson<ExpertiseGroup[]>("profile/expertise.json");
 export const getExperience = (): ExperienceEntry[] => readJson<ExperienceEntry[]>("profile/experience.json");
 export const getEducation = (): EducationContent => readJson<EducationContent>("profile/education.json");

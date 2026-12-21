@@ -1,0 +1,932 @@
+---
+title: "Shopping Cart Architecture and Implementation"
+description: "A reference architecture for a production-grade cart: data model, guest-to-user merge, concurrency, idempotency, checkout and failure handling."
+date: "2026-08-13"
+category:
+  - System Design
+tags:
+  - Cart
+  - Architecture
+  - Concurrency
+  - Idempotency
+  - Checkout
+coverImage: "/images/blog/shopping-cart-architecture-and-implementation.jpg"
+coverAlt: "A miniature shopping cart held in an open hand"
+featured: true
+status: published
+---
+## Purpose and Scope
+
+**Why this architecture, specifically:** every major decision here is a pattern already proven at scale across the industry, not something invented for this document — a relational store as the system of record with a cache in front of it, optimistic concurrency instead of locks for concurrent edits, idempotency keys and database constraints instead of hand-rolled duplicate checks, and checkout handled as an immutable snapshot rather than a live object under contention. This is the same shape mature commerce and marketplace platforms converge on. Adopting it means every project gets that correctness by default instead of re-deriving it.
+
+**What this guide covers, end to end:**
+
+- Storage architecture and Redis reliability (Sections 1, 16)
+- Cart data model (Section 2)
+- Cart identity, lifecycle, and guest-to-user merge (Sections 3–5)
+- Multi-device concurrency (Section 6)
+- Inventory handling (Section 7)
+- Pricing, discounts, and coupons (Sections 8, 11)
+- Product variants (Section 9)
+- Adding products to the cart (Section 10)
+- Checkout, idempotency, and payment failure handling (Sections 12–14)
+- Concurrency and atomicity (Section 15)
+- Security (Section 17)
+- Observability (Section 18)
+- API reference (Section 19)
+- Error model (Section 20)
+- Configuration reference (Section 21)
+
+---
+
+## 1. Recommended Architecture
+
+**Rule: PostgreSQL (or your relational store of choice) is the system of record for cart data. Redis is a write-through cache and hot path only — it never holds the only copy of a cart.** The Cart Service is the only component allowed to write to either store; nothing else touches cart rows or cart keys directly.
+
+**Why:** An eviction, restart, or FLUSHALL in the wrong environment on a Redis-only cart permanently deletes real customer intent — added items, applied coupons, and, if it happens to a cart mid-checkout, a sale that was actively in progress. A cart living only in a cache is disposable, and this guide's first non-negotiable is that carts are not disposable. Do not build a cart backed only by Redis.
+
+Exception, scoped and explicit only: a genuinely session-only, anonymous, single-use flow (e.g., an ordering kiosk with no "come back later" concept) may use Redis-only storage. That is a named, deliberate departure from this guide for a specific product, decided up front — not a second general-purpose option to pick between.
+
+### 1.1. Service Dependencies
+
+The Cart Service owns cart CRUD, merge, and checkout handoff. It never trusts its own dependencies blindly — every one of the reads below is re-validated, not cached-and-assumed (see the source-of-truth table in Section 2.1).
+
+```
+                        ┌─────────────────────┐
+                        │   Client (web/app)│
+                        └──────────┬──────────┘
+                                   │ REST/GraphQL, cart-id or session token
+                                   ▼
+                        ┌─────────────────────┐
+                        │     Cart Service  │  ← owns cart CRUD, merge, validation
+                        └──────────┬──────────┘
+              reads/validates against, never trusts blindly
+       ┌───────────────┬───────────┴───────────┬───────────────┐
+       ▼               ▼                    ▼             ▼
+┌─────────────┐   ┌──────────────┐      ┌──────────────────┐   ┌───────────┐
+│  Catalog /  │   │  Pricing /  │     │   Inventory    │   │  Promotion │
+│  Product Svc│   │  Tax Service│     │   Service       │  │  / Coupon  │
+└─────────────┘   └──────────────┘      └──────────────────┘   └───────────┘
+                                   │
+                                   ▼
+                        ┌─────────────────────┐
+                        │  Checkout / Order    │  ← consumes a validated snapshot,
+                        │       Service         │     never the live cart directly
+                        └─────────────────────┘
+```
+
+### 1.2. Storage Path — Normal Operation (Redis Available)
+
+This is the path that actually answers "where does a cart read come from": Redis first, Postgres only on a miss. Writes go the other way — Postgres first, Redis second — because Postgres is what makes the write durable.
+
+```
+READ  (e.g. GET /carts/current):
+
+  Cart Service ──► Redis: GET cache:cart:{cartId}
+                     │
+              ┌──────┴──────┐
+             hit           miss
+              │              │
+              ▼              ▼
+        return cart    Postgres: SELECT cart + cart_items
+                          │
+                          ▼
+                        Redis: SET cache:cart:{cartId}  (repopulate)
+                          │
+                          ▼
+                        return cart
+
+WRITE (add/update/remove/coupon/merge):
+
+  Cart Service ──► Postgres: apply the write inside a transaction
+                     │ commit  (the write is durable at this point)
+                     ▼
+                  Redis: SET cache:cart:{cartId}  (write-through refresh)
+                     │
+                     ▼
+                  return updated cart + version to client
+```
+
+Postgres is authoritative the instant its transaction commits. The Redis write-through afterward is a best-effort refresh of the hot path — it is not a second vote on whether the mutation happened, and its outcome never changes the response already committed to the client.
+
+### 1.3. Storage Path — Redis Unavailable (Fallback)
+
+```
+READ:
+  Cart Service ──► Redis: GET cache:cart:{cartId} ──► timeout / connection error
+                     │
+                     ▼
+             Postgres: SELECT cart + cart_items directly ──► return cart
+             (do not retry Redis synchronously in the request path;
+              log the miss, alert on a sustained rate — Section 16)
+
+WRITE:
+  Cart Service ──► Postgres: apply the write inside a transaction ──► commit
+                     │  (mutation is durable regardless of Redis)
+                     ▼
+             Attempt Redis SET cache:cart:{cartId} ──► fails / times out
+                     │
+                     ▼
+             Log the cache-write failure and return success to the client.
+             Never fail or roll back a request because the Redis write failed —
+             correctness lives in Postgres; Redis losing this write only means
+             the NEXT read pays one Postgres round trip instead of hitting cache.
+```
+
+Latency degrades when Redis is down (every read now costs a Postgres round trip); correctness never does. See Section 16 for cache-miss, corruption, and schema-mismatch handling in detail.
+
+---
+
+## 2. Cart Data Model
+
+### 2.1. What the cart stores vs. what it references
+
+Establish these sources of truth once, project-wide, and never let the cart override them:
+
+```
+Source of truth        Owned by                Cart's relationship to it
+─────────────────      ─────────────────        ──────────────────────────────
+Product existence      Catalog service          References by productId/variantId
+Current price           Pricing service          Reads live at render + checkout;
+                                                  snapshots last-known price for display
+Inventory/stock         Inventory service        Never stored as fact in the cart;
+                                                  checked live, not cached as truth
+Tax                     Tax service               Computed on demand, never stored
+                                                  as a persisted cart field
+Discounts/promotions    Promotion service        Re-validated on every read that matters
+                                                  (checkout); cached for display only
+Product attributes      Catalog service          name/image/SKU snapshotted for display
+                        (name, image, variant)   resilience, never authoritative
+```
+
+Rule of thumb: **anything the cart stores about a product is a display cache, not a fact.** The only facts the cart itself owns are: which line items exist, their quantities, and their relationships (cart → items → variant references, applied coupon codes, cart status).
+
+### 2.2. Line item identity
+
+**Recommendation:** A cart line item is uniquely identified by (cartId, variantId), not (cartId, productId). Two adds of the same variantId increment quantity on the same line. Two different variants of the same product (different size/color/SKU) are always separate line items, even though they may be visually grouped under one product card in the UI.
+
+**Why:** "Product" is a merchandising concept; "variant" is a purchasing concept. Price, SKU, and inventory are tracked per variant almost everywhere. Collapsing to `productId` forces you to special-case attribute comparison on every add-to-cart call; keying on `variantId` makes identity a single equality check.
+
+**When this changes:** If your catalog has no variant concept at all (every product is its own unique purchasable unit), `productId` and `variantId` are the same thing and the rule collapses to `(cartId, productId)` — same rule, simpler catalog.
+
+### 2.3. Relational schema (system of record)
+
+```sql
+-- One row per cart, guest or logged-in.
+CREATE TABLE carts (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_type      TEXT NOT NULL CHECK (owner_type IN ('guest', 'user')),
+  user_id         UUID NULL REFERENCES users(id),      -- null for guest carts
+  guest_token     UUID NULL,                            -- null once merged into a user cart
+  status          TEXT NOT NULL DEFAULT 'active'
+                  CHECK (status IN ('active', 'checking_out', 'converted', 'abandoned', 'merged')),
+  currency        TEXT NOT NULL DEFAULT 'USD',
+  version         BIGINT NOT NULL DEFAULT 1,            -- optimistic concurrency, see Section 6
+  schema_version  INT NOT NULL DEFAULT 1,               -- see Section 9 (versioning/migration)
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Exactly one active cart per user, and one active cart per guest token.
+CREATE UNIQUE INDEX uq_active_cart_per_user
+  ON carts (user_id) WHERE status = 'active' AND owner_type = 'user';
+CREATE UNIQUE INDEX uq_active_cart_per_guest
+  ON carts (guest_token) WHERE status = 'active' AND owner_type = 'guest';
+
+CREATE TABLE cart_items (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  cart_id         UUID NOT NULL REFERENCES carts(id) ON DELETE CASCADE,
+  variant_id      UUID NOT NULL,
+  product_id      UUID NOT NULL,
+  quantity        INT NOT NULL CHECK (quantity > 0),
+  -- Display/resilience snapshot only. Never read at checkout for pricing truth.
+  snapshot_name       TEXT,
+  snapshot_image_url  TEXT,
+  snapshot_sku        TEXT,
+  snapshot_unit_price NUMERIC(12,2),  -- last-known price, for display + drift detection
+  snapshot_currency   TEXT,
+  added_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (cart_id, variant_id)
+);
+
+-- Applied coupons: a table, not an array column on `carts` (see rationale below).
+CREATE TABLE cart_coupons (
+  cart_id     UUID NOT NULL REFERENCES carts(id) ON DELETE CASCADE,
+  code        TEXT NOT NULL,
+  applied_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (cart_id, code)
+);
+```
+
+**Why a `version` column on `carts`:** This is the compare-and-swap field used for multi-device concurrency (Section 6) and the checkout lock (Section 12). Every mutation reads the current version, writes conditioned on it, and increments it — this single column carries almost all of the concurrency story in this guide.
+
+**Why `UNIQUE (cart_id, variant_id)`:** Enforces line-item identity (Section 2.2) at the database level, not just in application code. Two concurrent add-to-cart calls for the same variant cannot create two rows even if the application logic races.
+
+**Why `cart_coupons` is a table and not `applied_coupon_codes TEXT[]` on `carts`:** an earlier draft of this schema used a Postgres array column for the applied codes. It works, but it has two real problems, which is why it's a table instead: (1) array columns are Postgres-specific — this guide is meant to apply "regardless of stack," and MySQL/SQL Server have no real equivalent, so a project on those engines couldn't use it as written; (2) an array of bare strings has nowhere to hold `applied_at`, which the merge report (Section 5) and support tooling both need. A join table costs one extra `JOIN` on read and is portable and extensible — that trade is worth it here.
+
+### 2.4. Redis representation (hot-path cache, write-through)
+
+**Key naming: prefix every key with the purpose it serves, not just the entity.** A Redis instance shared across a project typically holds more than carts — locks, rate-limit counters, socket/presence state, queue metadata. Namespace by purpose first so key scans, `TTL`/no-`TTL` policy, and eviction/monitoring rules can target a prefix instead of guessing what a bare `cart:{cartId}` key is for:
+
+```
+cache:cart:{cartId}      -> this section: the cart itself (no TTL, see below)
+lock:...                 -> distributed locks (short TTL, unrelated to carts)
+ratelimit:...             -> rate-limit counters (short TTL)
+queue:...                 -> queue/streams metadata
+socket:...                -> connection/presence state
+```
+
+```
+Key:    cache:cart:{cartId}
+Type:   Hash (or JSON string, see note)
+Fields:
+  version           -> mirrors carts.version, used for cheap read-side staleness checks
+  status
+  currency
+  items             -> JSON array of {variantId, productId, quantity, snapshot*}
+  appliedCouponCodes -> JSON array of strings, denormalized from cart_coupons for
+                        fast display; Postgres's cart_coupons table (Section 2.3)
+                        stays authoritative — this is a read cache like everything else here
+  schemaVersion
+  updatedAt
+
+TTL:    NONE. This is the same "never expires" rule as the primary store — a cache
+        entry can be evicted under memory pressure, but it must never be treated as
+        the only surviving copy, and it must never carry a TTL that quietly deletes
+        cart intent that the source of record still has.
+```
+
+**Recommendation:** Store the cart as a single JSON blob under one key (`cache:cart:{cartId}`, a `SET`/`GET` of a JSON string) rather than exploding every field into a Redis Hash. Reads and writes of "the whole cart" — which is the overwhelming majority of cart access patterns — become a single O(1) operation instead of an `HGETALL` plus client-side reassembly.
+
+**Why Redis at all, given Postgres is the source of truth:** Cart reads (render the mini-cart badge, load the cart page) vastly outnumber cart writes, and they sit directly in the user-facing latency path. Redis absorbs that read volume; Postgres absorbs durability. Every write goes to Postgres first (in the same transaction as the rest of the mutation), then to Redis — never the reverse. See Sections 1.2 and 1.3 for the exact read/write sequencing and what happens when Redis is down.
+
+---
+
+## 3. Cart Identity: Guest vs. Logged-In
+
+**Recommendation:**
+
+- **Guest cart identity** = a long-lived, unguessable `guest_token` (UUIDv4 or better), issued by the server on first cart interaction and stored client-side in an `HttpOnly`, `Secure` cookie with a long expiry (e.g., 1 year, refreshed on use). The token is opaque — it identifies "this browser/device's guest cart," nothing more.
+- **Logged-in cart identity** = `user_id`. One active cart per user, full stop — not per device, not per session. A user who owns a cart from their phone sees the same cart on their laptop.
+- Do **not** use device ID as a cart key for logged-in users. Device ID is relevant only for guest carts, and only as an implementation detail of how the guest token gets to the device — never as an independent axis of cart identity once a user is authenticated.
+
+**Why `user_id`, not session ID, for logged-in carts:** Session IDs churn (logout, token expiry, re-login) far more often than the underlying identity does. Keying the cart to session ID means a session expiry looks identical to "the user's cart disappeared," which is exactly the durability guarantee this guide exists to prevent.
+
+**Security implication of the guest token:** Treat it as a bearer credential, not a public identifier. It must be unguessable (cryptographically random, ≥122 bits of entropy — a UUIDv4 is sufficient), never logged in full, never exposed in URLs or query strings, and never accepted from a client-suppliable header without also being the same token the server issued. See Section 17 for the full guest-cart abuse surface.
+
+---
+
+## 4. Cart Lifecycle
+
+```
+                 first product interaction (no session)
+                              │
+                              ▼
+                    ┌───────────────────┐
+                    │   GUEST cart     │  status: active, owner_type: guest
+                    │  (guest_token)   │
+                    └─────────┬─────────┘
+                              │ user logs in / signs up
+                              ▼
+                    ┌───────────────────┐
+                    │  MERGE into user's│  see Section 5
+                    │  existing cart    │
+                    └─────────┬─────────┘
+                              ▼
+                    ┌───────────────────┐
+              ┌────►│   USER cart      │  status: active, owner_type: user
+              │     └─────────┬─────────┘
+              │               │ begins checkout
+   items added/               ▼
+   removed/updated  ┌───────────────────┐
+              │     │  CHECKING_OUT    │  see Section 12 (locking/snapshot)
+              │     └─────────┬─────────┘
+              │        ┌──────┴──────┐
+              │   success        failure/abandon
+              │        ▼              ▼
+              │  ┌──────────┐  ┌──────────────┐
+              └──┤ CONVERTED│  │ back to ACTIVE│
+                 │ (order   │  │ (cart items   │
+                 │  created)│  │  untouched)   │
+                 └──────────┘  └──────────────┘
+```
+
+A cart is **never deleted** on conversion. Set `status = 'converted'`, keep the row (it is now historical/auditable), and start a **new** active cart for the user's next shopping session. This gives you order-history reconciliation for free and keeps "one active cart per user" a clean invariant instead of a special case.
+
+`abandoned` is a reporting/analytics status only (e.g., set by a scheduled job after N days of inactivity, for marketing/analytics purposes). It never triggers deletion or data loss — it is a label on data that is otherwise untouched. This is the one place a time-based job is allowed to touch cart status, and it is explicitly forbidden from removing items or the cart row.
+
+---
+
+## 5. Guest-to-User Cart Merge
+
+This is one of the highest-defect areas in real cart systems. Define the behavior for every case explicitly — do not leave any of them to "whatever the code happens to do."
+
+**Trigger:** User authenticates (login or signup) while holding a `guest_token` that maps to an active guest cart, and a `guest_token` cookie is present.
+
+**Algorithm (runs once, inside a single DB transaction, on successful authentication):**
+
+```
+1. Load guest cart G (by guest_token), load or create user cart U (by user_id).
+2. If G has no items → discard G (mark merged), return U unchanged.
+3. If U has no items → reassign G to the user (owner_type='user', user_id=X,
+   guest_token=NULL), done. No line-by-line merge needed.
+4. Otherwise, merge line by line:
+   for each item in G:
+     if variant_id exists in U:
+       U.item.quantity = MAX(U.item.quantity, G.item.quantity)   -- see rationale below
+       clamp to per-item max and to live available stock
+     else:
+       add item to U with G's quantity, clamped to live available stock
+5. Re-validate every resulting line against Catalog + Inventory:
+   - variant no longer exists / inactive        -> drop line, record in merge report
+   - variant out of stock                       -> keep line, mark unavailable (Section 7)
+   - quantity exceeds available stock            -> clamp, record in merge report
+6. Mark G: status='merged', guest_token=NULL (frees the unique index).
+7. Increment U.version. Commit.
+8. Return U plus the merge report to the client: items dropped, items clamped,
+   items marked unavailable — so the UI can show "we adjusted your cart" instead
+   of silently changing quantities under the user.
+```
+
+**Why `MAX(quantity)` on conflict, not `SUM`:** Summing double-counts intent — a user who had 2 of an item as a guest and 2 of the same item logged in on another device almost certainly does not want 4; they want 2. `MAX` is the least-surprising default. This is a documented default, not a universal law — if a specific product's UX research says otherwise, override it explicitly and document why, rather than silently diverging.
+
+**Discontinued/unavailable products found during merge:** Never drop silently. Either keep the line marked `unavailable` (consistent with Section 7's handling of any other out-of-stock item) or drop it — but either way, it must appear in the merge report returned to the client. A user should never lose cart contents without being told.
+
+**Concurrency during merge:** The merge itself must be atomic with respect to other writers — wrap it in the same optimistic-concurrency contract as any other cart mutation (Section 6): read `U.version`, do the merge, write conditioned on that version. If another device updates `U` mid-merge, the merge transaction retries against the new version rather than overwriting a concurrent change.
+
+---
+
+## 6. Multi-Device Concurrency
+
+**Scenario:** Device A sets quantity 1→2. Device B, reading a slightly stale cart, sets quantity 1→3 around the same time. What wins?
+
+**Recommendation: optimistic concurrency via a version number, per cart, on every write.**
+
+```
+Request contract:
+  PATCH /carts/{cartId}/items/{itemId}
+  { "quantity": 3, "expectedVersion": 7 }
+
+Server:
+  UPDATE cart_items SET quantity = 3, updated_at = now()
+  WHERE id = :itemId
+    AND cart_id IN (SELECT id FROM carts WHERE id = :cartId AND version = 7);
+  UPDATE carts SET version = version + 1 WHERE id = :cartId AND version = 7;
+
+  If either UPDATE affects 0 rows -> 409 Conflict, return the current cart + version.
+  Client re-fetches, re-applies intent (or asks the user), retries with the new version.
+```
+
+```
+Device A                                  Device B
+  read cart, version=7                      read cart, version=7
+  PATCH quantity=2, expectedVersion=7        (slightly later)
+  → success, version becomes 8               PATCH quantity=3, expectedVersion=7
+                                              → 409 Conflict (version is now 8)
+                                              re-fetch (version=8, qty=2)
+                                              client decides: re-apply qty=3, retry
+                                              PATCH quantity=3, expectedVersion=8 → success
+```
+
+**Why:** a version check on every write gives you a correct, low-cost signal — "someone else changed this since you last read it" — without holding a database row lock across a client round-trip (cart edits are human-paced, not machine-paced) and without standing up a separate lock service for a race a single-row conditional update already resolves. Do not implement last-write-wins (it silently discards a concurrent edit with no signal to either device), and do not reach for a distributed lock (Redis/Redlock) around the whole cart — it solves nothing this version check doesn't already solve, at the cost of an extra round trip and a new failure mode.
+
+Checkout is the one exception, and it does not use this path at all: it snapshots the cart into an immutable draft instead of applying a version check to a multi-step, third-party-dependent flow (Section 12).
+
+**Real-time sync across open tabs/devices (nice-to-have, not required for correctness):** Use a lightweight push (WebSocket/SSE, or a cheap polling fallback) to tell other open sessions "this cart changed, refetch" after a successful write. This is a UX improvement layered on top of the concurrency model above — the correctness of concurrent writes does not depend on it.
+
+---
+
+## 7. Inventory Handling
+
+**The cart is never the source of truth for inventory. It reflects inventory; it does not decide it.**
+
+```markdown
+| Scenario                                                                   | Behavior                                                                                                                                                                              |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Add requests more than available                                           | Reject with the available quantity in the error payload (Section 20); do not silently clamp on add — clamping without telling the user hides information they need.                   |
+| Item already out of stock when added                                       | Reject the add. Do not add a 0-fulfillable line.                                                                                                                                      |
+| Item goes out of stock after being added                                   | Do not remove it automatically. Mark the line `unavailable` on the next read (live inventory check), show it to the user, block checkout on it until resolved (removed or restocked). |
+| Available quantity decreases below cart quantity while sitting in the cart | Same as above — mark, don't silently clamp, don't silently remove.                                                                                                                    |
+| Inventory changes mid-checkout                                             | See Section 12 — re-validated against the checkout snapshot, checkout blocks if it fails.                                                                                             |
+```
+
+**Reservation vs. no reservation — recommendation: no reservation at cart stage, by default.** Do not decrement available stock when an item is added to a cart. Reserve stock only at the start of an active checkout attempt, for a short, bounded TTL (e.g., 10–15 minutes), released automatically if checkout doesn't complete.
+
+**Why:** Reserving stock for every cart (most of which are abandoned) creates phantom scarcity — items show as unavailable to other shoppers because they're sitting, unpurchased, in someone else's cart. It also means the "reservation" system needs its own TTL and expiry logic, which is real complexity that most catalogs' cart shouldn't carry.
+
+**When this changes:** High-demand, limited-inventory scenarios (flash sales, limited drops, event ticketing) are the legitimate exception — there, short reservation windows at add-to-cart time are an accepted, deliberate trade-off (some inventory sits "spoken for" by abandoned carts) in exchange for not overselling. If you need this, scope the reservation TTL tightly and make it a named, documented exception to the default — not a universal cart behavior.
+
+**Checkout is always the final, authoritative inventory gate**, reservation or not — see Section 12.
+
+### 7.1. When Inventory Is Actually Decremented
+
+This is the part the table above doesn't spell out: given no reservation at cart stage, real stock is decremented **exactly once, atomically, inside the same database transaction that creates the order** — after payment is confirmed, never before.
+
+```sql
+BEGIN;
+
+-- Conditional decrement: succeeds only if enough stock is still available RIGHT NOW.
+UPDATE inventory
+SET available_quantity = available_quantity - :qty,
+    updated_at = now()
+WHERE variant_id = :variantId
+  AND available_quantity >= :qty;
+
+-- 0 rows affected -> stock moved between checkout-snapshot time and this moment.
+-- ROLLBACK the whole transaction, reject order creation with INSUFFICIENT_INVENTORY
+-- (Section 20), even though the earlier checkout validation (Section 12) passed.
+
+INSERT INTO orders (...) VALUES (...);
+INSERT INTO order_items (...) SELECT ...;
+
+COMMIT;
+```
+
+The `WHERE available_quantity >= :qty` clause is the atomicity mechanism — the same category of tool as Section 6's version check, applied to a counter instead of a row version. It makes the decrement safe under concurrent orders for the same variant without a separate lock: two orders racing for the last unit will see exactly one `UPDATE` succeed and one affect 0 rows.
+
+**If you use the reservation exception (Section 7, "when this changes"):** the decrement happens earlier — at `CheckoutSession` creation (Section 12, step 2/3) — using this same conditional `UPDATE`, against a `reserved_quantity` column rather than `available_quantity` directly. Release the reservation (increment `available_quantity` back) on explicit checkout failure/abandonment, or via the `OrderDraft` expiry cleanup described in Section 12.1 if the user simply never comes back. That cleanup job scans for expired sessions on an interval — if it ever runs on more than one replica, it must follow the [Multi-Worker Scanning](/blogs/multi-worker-scanning/) guide's coordination rules, for exactly the same reason any other interval-based scanner does.
+
+---
+
+## 8. Pricing, Discounts, and What the Cart Snapshots
+
+**Source of truth for price is always the Pricing service, read live.** The cart stores a `snapshot_unit_price` purely for two purposes: (1) fast rendering without a live pricing call on every page paint, (2) detecting drift ("price changed since you added this").
+
+**Recommendation for the render path:**
+
+```
+On "get cart" (not checkout):
+  1. Read cart from Redis/Postgres (fast).
+  2. For each line, compare snapshot_unit_price to a cached/short-TTL price lookup
+     (this can itself be a fast cache in front of the Pricing service — not the
+     cart's job to know the difference).
+  3. If price differs, surface it: "Price changed: $19.99 → $17.99" (or increase),
+     and update the snapshot to the new price so the drift notice doesn't repeat
+     on every subsequent read.
+  4. Cart total shown here is informational, computed from current snapshots.
+     It is never what checkout charges.
+```
+
+**On checkout, price/tax/discount are always recomputed from source, never read from the cart's snapshot.** This is the single most important rule in this section: a cart total is a preview: the checkout total is the truth.
+
+**Calculation ownership:**
+
+```markdown
+| Value                            | Computed by                                               | Stored in cart?                                                                |
+| -------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Line subtotal (unit price × qty) | Cart Service, from live/cached price                      | Cached for display only                                                        |
+| Product-level discount           | Promotion service                                         | No — computed on demand                                                        |
+| Cart-level discount / coupon     | Promotion service, validated against cart contents        | Only the applied _code_, not the resulting amount                              |
+| Tax                              | Tax service (jurisdiction-aware)                          | No                                                                             |
+| Shipping                         | Shipping/rates service                                    | No                                                                             |
+| Grand total                      | Checkout Service, at checkout time, from all of the above | No — never persisted as a cart field; it is a checkout-time computation result |
+```
+
+**Rounding and currency:** Store and compute money as integer minor units (cents), never floats. Round once, at the point a value becomes customer-facing (line total, cart total, tax line) using the currency's defined minor-unit precision (2 for USD/EUR, 0 for JPY, etc.) and a documented rounding rule (typically round-half-up per line, then sum — decide once, apply everywhere, and never let the client do its own rounding and expect it to match).
+
+**Never trust a client-supplied total, discount amount, or tax amount, ever, for any reason** — not even "just for display while we wait for the server." Compute server-side and return it; don't accept it as input.
+
+---
+
+## 9. Product Variants
+
+Reiterating and expanding Section 2.2's identity rule with the concrete cases:
+
+```
+Same product, different size    -> different variant_id -> different line item
+Same product, different color   -> different variant_id -> different line item
+Same product, different SKU     -> different variant_id -> different line item
+Same product, same variant,
+  added twice                   -> same variant_id -> same line item, qty += 1
+```
+
+If your catalog allows a product to be configured with multiple independent attributes (size **and** color **and** engraving text), the combination that determines purchasability/SKU is the variant; free-text customization (e.g., a gift message) that doesn't change what's fulfilled is cart-item metadata, not a variant axis — store it on the line item, don't multiply variants to represent it.
+
+---
+
+## 10. Adding Products to the Cart
+
+### 10.1. API contract
+
+```
+POST /carts/{cartId}/items
+Headers:  Idempotency-Key: <client-generated UUID>
+Body:
+{
+  "variantId": "9c1f...",
+  "quantity": 1
+}
+
+Response 200/201:
+{
+  "cartId": "...",
+  "version": 8,
+  "item": { "id": "...", "variantId": "9c1f...", "quantity": 3, ... },
+  "cart": { ...full updated cart... }
+}
+```
+
+**Increment vs. set semantics:** `POST /items` **increments** existing quantity by the request's `quantity` (adding 1 more of something already in the cart adds to it, matching user intent of clicking "Add to Cart" again). `PATCH /items/{itemId}` **sets** an absolute quantity (used by a cart-page quantity stepper, where the user is directly editing "how many"). Do not overload one endpoint to mean both — this ambiguity is a recurring source of double-add bugs.
+
+### 10.2. Idempotency (mandatory)
+
+Every add-to-cart request carries a client-generated `Idempotency-Key`. The server stores `(idempotencyKey → response)` for a bounded window (e.g., 24 hours) and, on a repeated key, returns the original response without re-applying the mutation.
+
+```
+Client clicks "Add to Cart", generates key K, sends request.
+Network stalls, client retries automatically with the SAME key K.
+Server: has K been seen?
+  No  -> apply the add, store (K -> result), return result.
+  Yes -> return the stored result. Do not increment quantity again.
+```
+
+This is what makes "network retries," "duplicate add-to-cart requests," and "user double-clicks a slow button" the same solved problem instead of three different ones.
+
+### 10.3. Debouncing — client responsibility, not a substitute for idempotency
+
+Debounce rapid repeated clicks/quantity-stepper taps **client-side** (e.g., 300–500ms) so you're not spamming the network with a request per click. This reduces load; it does not replace the server-side idempotency key, because debouncing cannot protect against a request that already left the client and is now retrying on the network, or two different tabs clicking within the debounce window on different debounce timers. Ship both: debounce to reduce volume, idempotency key to guarantee correctness regardless of volume.
+
+### 10.4. Limits and validation — frontend vs. backend responsibility
+
+```markdown
+| Rule                                | Frontend                                         | Backend                                                                                     |
+| ----------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| Max distinct line items per cart    | Disable "add" past the limit, show a message     | **Always** re-enforced — reject over-limit adds even if the UI bug lets the request through |
+| Max quantity per line item          | Cap the stepper UI at the limit                  | **Always** re-enforced                                                                      |
+| Quantity must be a positive integer | Input validation                                 | **Always** re-enforced (`CHECK (quantity > 0)` at the DB layer, per Section 2.3)            |
+| Variant must exist and be active    | N/A (trust the catalog the UI was rendered from) | **Always** verified against Catalog service at add time                                     |
+| Sufficient inventory                | Optimistic UI hint ("only 2 left")               | **Always** the authoritative check (Section 7)                                              |
+```
+
+**Rule:** anything the frontend enforces is a UX convenience. Anything that protects data integrity, business rules, or money is re-enforced on the backend, unconditionally, because the frontend is not a trust boundary — it's a suggestion.
+
+**Recommended defaults (make these configurable, Section 21):** max 100 distinct line items per cart, max 99 quantity per line item. Tune per business; the numbers matter less than the fact that both exist and are enforced server-side.
+
+---
+
+## 11. Coupons and Discounts Lifecycle
+
+```
+Apply coupon:
+  1. Validate code exists, is active, not expired, usage limit not exhausted.
+  2. Validate against current cart contents (min order value, eligible
+     products/categories, per-user usage limit).
+  3. If valid: INSERT INTO cart_coupons (cart_id, code). Do NOT store the
+     computed discount amount — it's derived at read/checkout time (Section 8).
+  4. If invalid: return a specific error (Section 20), do not apply.
+
+Remove coupon: DELETE FROM cart_coupons WHERE cart_id = :cartId AND code = :code.
+No side effects beyond that.
+
+Coupon becomes invalid *after* being applied (expired, usage limit hit by someone
+else, product removed from cart that made it eligible):
+  - On next cart read: keep the code applied but flag it "no longer valid" for
+    display ("Coupon EXPIRED10 is no longer valid and was not applied to your total").
+  - On checkout: re-validate from scratch (Section 8's rule applies to coupons too).
+    An invalid coupon blocks checkout with a clear, specific error — it never
+    silently drops and lets the order through at a different price than what
+    checkout displayed.
+```
+
+**Concurrent coupon usage against a global usage limit:** Enforce the usage-limit check-and-increment atomically at the point of **order creation**, not cart application (a coupon "applied" to N carts simultaneously hasn't actually been used N times yet). Use a DB-level atomic increment with a `CHECK` constraint (`used_count <= usage_limit`) inside the same transaction that creates the order, so two simultaneous last-use attempts can't both succeed.
+
+---
+
+## 12. Cart Updates During Checkout
+
+This is the section that ties concurrency (Section 6), inventory (Section 7), and pricing (Section 8) together at the highest-stakes moment.
+
+**Recommendation: snapshot into an immutable checkout/order-draft object; do not lock the live cart.**
+
+```
+1. User clicks "Checkout."
+2. Server transitions cart.status: active -> checking_out (conditioned on
+   current version, same optimistic-concurrency write as any other mutation).
+   This is a soft lock: it signals intent and blocks a second concurrent
+   checkout attempt on the same cart, but it does not freeze reads elsewhere.
+3. Server creates a CheckoutSession / OrderDraft: a point-in-time COPY of the
+   cart's line items, re-priced, re-taxed, and re-validated against live
+   inventory and coupons at THIS moment. This copy, not the live cart, is what
+   the payment step operates against.
+4. Payment proceeds against the OrderDraft's frozen totals (Section 13).
+5. On success: OrderDraft -> Order (Section 13's idempotent creation),
+   cart.status -> converted, a fresh empty active cart is created for the user.
+   On failure/abandon/timeout: cart.status -> active again, OrderDraft discarded
+   or marked failed. Cart items are untouched throughout — nothing about a
+   failed checkout should have mutated the cart's contents.
+```
+
+**Why snapshot-into-a-draft over locking the live cart:** Locking the live cart (blocking all writes to it for the duration of checkout, which includes a payment round-trip to a third party that can take seconds to minutes) creates a bad failure mode: a slow or hung payment gateway freezes the user's ability to edit their own cart, potentially for an unacceptably long time, and you inherit "what if the lock-holder crashes" as a new problem to solve. Snapshotting sidesteps this entirely — the live cart stays editable (a second device could still look at it, though `checking_out` status should surface a "checkout in progress" notice), and the payment flow operates against data that is, by construction, not going to change under it.
+
+**Handling drift between cart-time and checkout-time (price changed, item went out of stock, coupon expired) — all three follow the same rule established in Sections 7, 8, and 11: re-validate at the snapshot moment (step 3 above), and if anything fails validation, block checkout with a specific, actionable error before payment is ever attempted** — never during or after payment.
+
+### 12.1. Where the Snapshot Lives, and For How Long
+
+The "copy" in step 3 is not a field on the cart, and it does not live in Redis. It is its own row, in Postgres — the same system of record as the cart — in a dedicated table:
+
+```sql
+CREATE TABLE checkout_sessions (
+  id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  cart_id           UUID NOT NULL REFERENCES carts(id),
+  idempotency_key   TEXT NOT NULL UNIQUE,               -- Section 13
+  status            TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending', 'paid', 'failed', 'expired')),
+  snapshot_items    JSONB NOT NULL,   -- frozen: [{variantId, quantity, unitPrice, taxAmount, discountAmount}]
+  snapshot_totals   JSONB NOT NULL,   -- frozen: {subtotal, discount, tax, shipping, grandTotal, currency}
+  applied_coupon_codes JSONB NOT NULL DEFAULT '[]',  -- frozen copy at snapshot time
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at        TIMESTAMPTZ NOT NULL,              -- created_at + configured TTL, Section 21
+  paid_at           TIMESTAMPTZ
+);
+```
+
+**Why its own table and not a field on `carts`:** the cart and its checkout attempt have different lifetimes and different write patterns — the cart keeps changing after checkout starts (in principle, on another device), while the snapshot must never change once created. Keeping them as separate rows means "the live cart changed" and "the frozen snapshot changed" can never be confused with each other, and it gives you a durable, queryable history of checkout attempts (useful for support and reconciliation) instead of overwriting the same field on every attempt. It stays out of Redis because a payment flow depends on it — the one thing this guide asks you never to build on cache alone (Section 1).
+
+**Duration:** bounded by `expires_at`, set to `created_at + <configured TTL>` at creation time (default 15–30 minutes, Section 21). Enforced two ways:
+
+- **Lazily, on every access:** before continuing a payment attempt or accepting a webhook against a session, check `now() > expires_at`. If expired, reject the attempt, set `status = 'expired'`, and revert `cart.status → active` — never let a payment succeed against a session whose pricing/inventory snapshot is stale.
+- **By a cleanup pass:** a scheduled job finds sessions still `status = 'pending'` past their `expires_at` (abandoned mid-checkout, no retry, no webhook) and expires them the same way. This is itself an interval-based scanner — if you run more than one replica of whatever service owns this job, it needs the same coordination this guide leans on elsewhere (a lock or claim per run), following the [Multi-Worker Scanning](/blogs/multi-worker-scanning/) guide rather than reinventing it.
+
+---
+
+## 13. Idempotency Strategy (Consolidated)
+
+Every mutating operation in this guide needs it. Consolidate the mechanism once instead of reinventing it per endpoint:
+
+```markdown
+| Operation                    | Idempotency key source                                                                                                           | Why it matters here                                                                            |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Add to cart                  | Client-generated `Idempotency-Key` header                                                                                        | Double-click, retry                                                                            |
+| Update quantity              | `expectedVersion` (Section 6) — a stale version is itself the idempotency/conflict signal                                        | Concurrent edit vs. retry are the same "reject and let client resolve" path                    |
+| Remove item                  | Client-generated key, or naturally idempotent if scoped by `itemId` (removing an already-removed item is a no-op, not an error)  | Retry-safe by design if implemented as "ensure absent"                                         |
+| Apply coupon                 | Naturally idempotent if implemented as "ensure this code is in the applied set" (re-applying an already-applied code is a no-op) | —                                                                                              |
+| Checkout initiation          | Client-generated `Idempotency-Key`, stored against the resulting `CheckoutSession` id                                            | Prevents two checkout sessions from one double-submitted click                                 |
+| Order creation               | Server-generated key derived from the `CheckoutSession` id (`order-create-{checkoutSessionId}`), NOT regenerated per attempt     | This is the key that prevents duplicate orders on retried checkout submission — see Section 14 |
+| Payment initiation           | Idempotency key required by and passed through to the payment gateway (every major gateway supports this — use it)               | Prevents double-charging on a retried payment call                                             |
+| Payment confirmation/webhook | Dedupe on the gateway's event ID, not on your own generated key (the gateway owns this identity)                                 | Webhooks are inherently at-least-once                                                          |
+```
+
+**Storage:** a single `idempotency_keys` table (`key`, `scope`, `request_hash`, `response_body`, `status`, `created_at`, `expires_at`) is sufficient for most systems — one table, reused across every operation in the list above, keyed by `(scope, key)`. Store a hash of the request body alongside the key so a key reused with a _different_ payload is rejected as a client error (409) rather than silently returning a mismatched cached response. Expire entries after a bounded window (24–72 hours is typical) — long enough to cover realistic retry storms, short enough not to accumulate forever.
+
+---
+
+## 14. Checkout and Payment Failure Handling
+
+Treat every one of these as a named, tested case — not an edge case you'll get to eventually:
+
+```
+Empty cart at checkout             -> reject before creating a CheckoutSession
+Out-of-stock / discontinued item   -> reject at snapshot validation (Section 12)
+Price changed since cart creation  -> re-priced at snapshot time; user sees the
+                                       new total before confirming payment
+Coupon invalid by checkout time    -> reject at snapshot validation
+Cart changed mid-checkout           -> irrelevant to the in-flight checkout; the
+                                       OrderDraft is already a frozen snapshot
+Duplicate checkout submission       -> Idempotency-Key on checkout initiation
+                                       returns the existing CheckoutSession
+Payment declined                    -> CheckoutSession stays open, cart stays
+                                       'checking_out', user can retry payment on
+                                       the SAME OrderDraft (don't re-snapshot
+                                       unless the draft has expired, see below)
+Payment timeout / gateway unavailable -> same as declined; surface a distinct,
+                                       retryable error to the user
+Payment succeeds, response lost to
+  the client (network dropped after
+  gateway processed it)              -> resolved by the payment idempotency key:
+                                       client's retry with the SAME key returns
+                                       the ALREADY-SUCCEEDED result, no double charge
+Payment webhook arrives late/out
+  of order                            -> reconcile by event ID (Section 13); a
+                                       webhook is a confirmation of state, not a
+                                       command — if local state already reflects
+                                       "paid" from a synchronous confirm, a late
+                                       webhook for the same event is a no-op
+Payment succeeds but order creation
+  fails (DB error, crash)             -> the order-creation step uses the
+                                       deterministic key from Section 13
+                                       (`order-create-{checkoutSessionId}`); a
+                                       retry (automatic reconciliation job or
+                                       user-triggered) creates the order exactly
+                                       once, using the ALREADY-CONFIRMED payment
+Order created but payment status
+  uncertain (gateway didn't confirm
+  synchronously)                      -> order enters a `payment_pending`
+                                       status, never `confirmed`, until a webhook
+                                       or a reconciliation poll confirms it. Never
+                                       infer success from "the request didn't
+                                       error."
+```
+
+**The cart itself must never be cleared, modified, or converted based on an ambiguous payment state.** The transition `cart.status: checking_out → converted` happens only when payment is confirmed successful (synchronously or via webhook) and the order is durably created — not when the request "probably" succeeded. Until then, the cart stays in `checking_out`, and the user (or a support agent) always has a well-defined state to inspect.
+
+**OrderDraft expiry:** give the frozen snapshot a bounded lifetime (e.g., 15–30 minutes). If payment hasn't completed by then, expire the draft, revert `cart.status → active`, and require a fresh checkout (fresh snapshot, fresh validation) rather than letting payment succeed minutes or hours later against stale pricing/inventory.
+
+---
+
+## 15. Concurrency and Atomicity — Where Each Mechanism Applies
+
+```markdown
+| Race                                               | Mechanism                                                                                                                                       | Section |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| Two devices editing the same cart                  | Optimistic concurrency (version + CAS)                                                                                                          | 6       |
+| Two adds of the same variant racing                | DB unique constraint `(cart_id, variant_id)` + upsert                                                                                           | 2.3     |
+| Add and remove on the same item, near-simultaneous | Same optimistic-concurrency path as any two writes — whichever commits last with a valid version wins; the loser's client sees 409 and re-syncs | 6       |
+| Merge racing a concurrent live edit                | Merge transaction conditioned on the target cart's version, same as any write                                                                   | 5       |
+| Checkout racing a live cart edit                   | Not a race by design — checkout operates on a frozen snapshot (Section 12)                                                                      | 12      |
+| Inventory changing during checkout                 | Re-validated against live inventory at snapshot time and (if you use reservations) atomic decrement at reservation time                         | 7, 12   |
+| Coupon usage-limit race                            | Atomic `CHECK`-constrained increment inside the order-creation transaction                                                                      | 11      |
+```
+
+**Distributed locks:** not used anywhere in this default design. Every race above is resolved with either a single-row optimistic version check or a database transaction/constraint — both scoped to a single Postgres instance, which is sufficient until you are running cart writes across multiple independent database shards. Introduce a distributed lock (Redis/Redlock, or a dedicated lock service) only if you reach that point and can point at a specific coordination problem a DB transaction can no longer solve — not preemptively, and not because it's a familiar pattern from a different problem (compare to Section 3 of the multi-worker-scanning guide, which addresses genuine multi-replica _discovery_ races — a different problem from single-row cart mutation).
+
+---
+
+## 16. Redis Reliability, Schema Versioning, and Recovery
+
+**Redis is a cache. Design for it being wrong, stale, or absent at any moment.**
+
+```
+Redis unavailable            -> Cart Service falls back to reading/writing
+                                 Postgres directly. Latency degrades; correctness
+                                 does not. Log and alert, don't fail the request.
+Redis data missing (evicted, -> Treated identically to a cache miss: reload from
+  restarted, flushed)           Postgres, repopulate Redis. No data loss, because
+                                 Redis was never the only copy.
+Redis data present but schema
+  mismatch (old schema_version) -> Do NOT deserialize and trust it blindly.
+                                 Validate schema_version on read; if it doesn't
+                                 match current, treat as a miss, reload from
+                                 Postgres, rewrite Redis with the current schema.
+Corrupted/malformed JSON in
+  Redis (partial write, etc.)   -> Deserialization failure is caught explicitly,
+                                 treated as a cache miss (never a 500 to the
+                                 user), logged as a corruption event (Section 18
+                                 — this should be rare and alerting on it matters).
+```
+
+**Schema versioning and migration:**
+
+- `carts.schema_version` (Postgres) and the mirrored field in the Redis blob track the shape of the cart record.
+- Ship schema changes as **additive and backward-read-compatible** wherever possible (new optional field, sensible default if absent) — this avoids needing a migration step at all for most changes.
+- For a genuinely breaking change, write a migration path: the application can read both `schema_version: N-1` and `N` for a transition window, upgrading records to `N` lazily on next write (not a mandatory bulk migration that has to complete before deploy). Bulk-migrate Postgres (the source of truth) with an online migration job if needed; let Redis entries simply expire from staleness and get repopulated in the new shape.
+- Never deploy an application version that can only read `schema_version: N` while `schema_version: N-1` records still exist and are reachable without an upgrade path — that combination is what turns "an old cart" into "a broken cart."
+
+**Observability specific to this section:** alert on cache-miss rate spikes (signals eviction pressure or an unplanned flush), deserialization-failure rate (signals corruption), and schema-version mismatch rate during a rollout (expected briefly during a deploy, a problem if sustained).
+
+---
+
+## 17. Security
+
+```markdown
+| Threat                                                       | Mitigation                                                                                                                                                                                                                                           |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Guest cart identifier guessing/enumeration                   | Cryptographically random token (UUIDv4 minimum), never sequential IDs, never accepted from a query string, rate-limit cart-lookup endpoints                                                                                                          |
+| Accessing another user's cart                                | Every cart read/write is authorized against the caller's session (`user_id` match) or the caller's own `guest_token` cookie — never accept a `cartId`/`guestToken` as a trusted client-supplied identifier without checking it belongs to the caller |
+| Tampering with product ID / variant ID                       | Server re-validates existence and purchasability against Catalog on every add; a tampered/nonexistent ID is rejected, not silently ignored                                                                                                           |
+| Tampering with quantity                                      | Server enforces min/max bounds (Section 10.4) regardless of client-sent value                                                                                                                                                                        |
+| Tampering with price/discount/total                          | Never accepted from the client at all — computed server-side, always (Section 8)                                                                                                                                                                     |
+| Coupon abuse (brute-forcing codes, reuse past limits)        | Rate-limit coupon-apply attempts per user/IP; atomic usage-limit enforcement (Section 11); short, non-sequential coupon codes for anything with real monetary value                                                                                  |
+| Replay attacks (resubmitting a captured request)             | Idempotency keys make replay harmless for mutations (Section 13); nothing here should be replay-_profitable_ even if replay-_possible_                                                                                                               |
+| Excessively large carts (DoS via storage/serialization cost) | Hard cap on line items and total quantity (Section 10.4), enforced server-side, independent of any UI limit                                                                                                                                          |
+| Generic malicious/malformed input                            | Standard input validation and schema enforcement at the API boundary before anything touches the cart                                                                                                                                                |
+| Abuse via request volume                                     | Rate limiting per user/IP/guest-token on all mutating cart endpoints, tuned separately from normal read traffic                                                                                                                                      |
+```
+
+**Restated because it's the most commonly violated rule in this entire guide: never trust client-provided prices, discounts, inventory figures, or totals, for any field, at any layer, ever.**
+
+---
+
+## 18. Observability
+
+```markdown
+| Event                                                        | Log                                                                                      | Metric                         | Alert on                                                                                              |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| Cart created (guest/user)                                    | cart_id, owner_type                                                                      | creation rate                  | —                                                                                                     |
+| Add/update/remove item                                       | cart_id, variant_id, outcome (not full product/price detail unless needed for debugging) | mutation rate, latency         | error-rate spike                                                                                      |
+| Cart merge                                                   | guest cart id, user cart id, items dropped/clamped count                                 | merge rate, items-dropped rate | items-dropped rate spike (signals a catalog/inventory sync problem)                                   |
+| Checkout initiated / snapshot created                        | checkout_session_id, cart_id                                                             | checkout-start rate            | —                                                                                                     |
+| Checkout validation failure                                  | which check failed (stock/price/coupon), not full cart contents                          | failure rate by reason         | sustained spike in any one reason                                                                     |
+| Payment attempt/result                                       | gateway response code (not card/payment details — see below)                             | success rate, latency          | decline-rate spike, timeout-rate spike                                                                |
+| Order creation                                               | checkout_session_id, order_id                                                            | creation rate                  | duplicate-creation attempts (should be ~0 given Section 13)                                           |
+| Redis cache miss / deserialization failure / schema mismatch | cart_id, reason                                                                          | rates per Section 16           | sustained miss-rate spike, any deserialization-failure rate > ~0                                      |
+| Concurrency conflict (409 from version mismatch)             | cart_id                                                                                  | conflict rate                  | sustained spike (signals a client not handling 409/retry correctly, or a genuine contention hot spot) |
+```
+
+**Never log:** full card/payment details, full customer PII beyond what's operationally necessary (a `user_id` is fine; an email address in a cart-mutation log usually isn't), full price/discount breakdowns in high-volume logs (aggregate metrics instead). Traces should follow a cart operation end-to-end (add → merge → checkout → payment → order) via a correlation ID, so a support investigation doesn't require stitching logs across five services by hand.
+
+---
+
+## 19. API Reference
+
+For every endpoint: request, response, validation, concurrency behavior, idempotency behavior.
+
+```
+GET /carts/current
+  Resolves the caller's cart (by session user_id, or by guest_token cookie,
+  creating a new guest cart if neither exists).
+  Response: full cart, current version, per-line availability/price-drift flags.
+  Concurrency: read-only, no version check needed.
+  Idempotency: naturally idempotent (a read).
+
+POST /carts/{cartId}/items
+  Body: { variantId, quantity }
+  Header: Idempotency-Key (required)
+  Validates: variant exists/active, quantity bounds, line-count/quantity caps,
+             live stock availability.
+  Behavior: increments existing line's quantity, or creates a new line.
+  Errors: 404 (variant), 409 (stock/limit exceeded), 422 (validation).
+  Concurrency: internal upsert on (cart_id, variant_id) unique constraint.
+  Idempotency: required, per Section 10.2.
+
+PATCH /carts/{cartId}/items/{itemId}
+  Body: { quantity, expectedVersion }
+  Behavior: SETS absolute quantity (not increment).
+  Errors: 409 with current state if expectedVersion is stale, 422 if quantity
+          out of bounds or exceeds available stock.
+  Concurrency: optimistic, per Section 6.
+
+DELETE /carts/{cartId}/items/{itemId}
+  Behavior: idempotent by nature — removing an absent item is a 200/204 no-op,
+            not a 404, to keep client retry logic simple.
+  Concurrency: optimistic (accepts expectedVersion optionally; if omitted,
+               proceeds against current version and returns the new one).
+
+DELETE /carts/{cartId}
+  Clears all items, keeps the cart row and its identity (does not delete the cart).
+
+POST /carts/{cartId}/coupons
+  Body: { code }
+  Validates per Section 11. Errors are specific (INVALID_CODE, EXPIRED,
+  USAGE_LIMIT_REACHED, MIN_ORDER_NOT_MET, NOT_ELIGIBLE_FOR_CART_CONTENTS).
+
+DELETE /carts/{cartId}/coupons/{code}
+  Idempotent removal.
+
+POST /carts/{cartId}/validate
+  Re-runs all checkout-time validation (Section 12 step 3) WITHOUT creating a
+  CheckoutSession. Used by the cart page to proactively surface problems
+  before the user commits to checkout.
+
+POST /carts/{cartId}/checkout
+  Header: Idempotency-Key (required)
+  Behavior: cart.status -> checking_out, creates and returns a CheckoutSession
+            with a frozen, re-validated OrderDraft (Section 12).
+  Errors: 409 if cart is empty or already checking_out under a DIFFERENT
+          idempotency key (a second, genuinely new checkout attempt while one
+          is in flight); 422 with itemized reasons if snapshot validation fails.
+```
+
+---
+
+## 20. Error Model
+
+Consistent shape, actionable for both frontend and backend:
+
+```json
+{
+  "error": {
+    "code": "INSUFFICIENT_INVENTORY",
+    "message": "Only 2 units of this item are available.",
+    "details": { "variantId": "9c1f...", "requested": 5, "available": 2 }
+  }
+}
+```
+
+```
+PRODUCT_NOT_FOUND            404
+VARIANT_NOT_FOUND            404
+VARIANT_INACTIVE             422
+INSUFFICIENT_INVENTORY       409   -- details: requested vs. available
+QUANTITY_EXCEEDS_MAX         422   -- details: requested vs. max allowed
+CART_ITEM_LIMIT_EXCEEDED     422   -- details: current count vs. max
+INVALID_COUPON               422   -- details: reason (expired/usage/eligibility)
+CART_NOT_FOUND               404
+CART_VERSION_CONFLICT        409   -- details: current cart + version, client should re-sync
+CHECKOUT_VALIDATION_FAILED   422   -- details: array of per-line/coupon failures
+IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD  409
+INFRASTRUCTURE_UNAVAILABLE   503   -- transient; safe to retry with backoff
+```
+
+Every error code above is stable across versions (frontend can branch on `code`, not on `message`, which is allowed to change wording). `details` carries exactly what's needed to explain the failure to the end user or to auto-correct client-side (e.g., clamp a quantity field to `available`) — never a raw stack trace or internal identifier.
+
+---
+
+## 21. Configuration Reference
+
+```markdown
+| Setting                                                      | Runtime-changeable                                              | Requires deploy | Notes                                                                                         |
+| ------------------------------------------------------------ | --------------------------------------------------------------- | --------------- | --------------------------------------------------------------------------------------------- |
+| Max line items per cart                                      | Yes (feature-flag/config service)                               | No              | Enforced server-side regardless of source                                                     |
+| Max quantity per line item                                   | Yes                                                             | No              | —                                                                                             |
+| Idempotency key retention window                             | Yes                                                             | No              | —                                                                                             |
+| OrderDraft expiry duration                                   | Yes                                                             | No              | —                                                                                             |
+| Coupon rule definitions (eligibility, limits)                | Yes (owned by Promotion service, not hardcoded in Cart Service) | No              | Cart Service only enforces what Promotion service returns                                     |
+| Inventory reservation on/off, TTL (if used, Section 7)       | Yes                                                             | No              | Off by default                                                                                |
+| Rounding rule / currency minor-unit table                    | No                                                              | Yes             | Changing this retroactively changes historical totals' meaning — treat as a controlled change |
+| Cart data schema shape (Section 2)                           | No                                                              | Yes             | Structural change, needs the migration path from Section 16                                   |
+| Concurrency mechanism (optimistic vs. other)                 | No                                                              | Yes             | Architectural choice, not a runtime toggle                                                    |
+| Storage topology (Postgres as source of truth + Redis cache) | No                                                              | Yes             | Architectural choice                                                                          |
+```
+
+**Rule:** business-tunable numbers (limits, TTLs, thresholds) are runtime configuration. Anything that changes the meaning of stored data or the concurrency/storage contract is a deploy-time, reviewed change — never a config flag.

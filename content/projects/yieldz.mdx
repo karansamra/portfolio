@@ -1,6 +1,6 @@
 ---
 title: "Yieldz — Tokenized Real-World-Asset Platform"
-summary: "A regulated platform where investors discover, buy and trade tokenized real-world assets, and where stablecoin deposits earn WBTC-denominated yield — delivered as a marketing site, investor app, admin console and issuer portal on one shared API."
+summary: "A regulated platform where investors discover, buy and trade tokenized real-world assets, and where stablecoin deposits earn WBTC-denominated yield — delivered as a public website, an investor app and an issuer portal on one shared platform."
 order: 1
 role: ""
 client: ""
@@ -40,14 +40,12 @@ links:
     url: "https://website.yieldz.net/"
   - label: "Investor app"
     url: "https://app.yieldz.net/"
-  - label: "Admin portal"
-    url: "https://admin.yieldz.net/"
   - label: "Organization portal"
     url: "https://org.yieldz.net/"
 coverImage: "/images/projects/yieldz.jpg"
 metrics:
-  - value: "4"
-    label: "Web applications"
+  - value: "3"
+    label: "Public web applications"
   - value: "7"
     label: "Independent services"
   - value: "5"
@@ -57,38 +55,33 @@ outcomes:
   - "Built an on-chain peer-to-peer order book with limit and market orders and live updates"
   - "Gave issuing organisations their own portal for tokens, memberships and event-ticket offerings"
   - "Automated monthly yield distribution and reporting with queue-driven background jobs"
-  - "Secured access with passkeys, one-time codes, authenticator apps and role-based admin permissions"
+  - "Secured access with passkeys, one-time codes and authenticator apps"
 ---
 
 ## Overview
 
 Yieldz is a platform for discovering, investing in and trading tokenized real-world assets — real estate, treasuries, funds, motorsport, stablecoins and crypto — issued by verified organisations. Its native YLDZ token lets stablecoin (USDC/USDT) holders earn WBTC-denominated yield through a transparent, oracle-verified process: deposits are converted 1:1 into YLDZ, deployed on-chain, and the resulting yield is distributed periodically.
 
-The product is delivered as four web applications that share one API:
+The product is delivered as three public web applications on one shared platform:
 
 - **[Marketing site](https://website.yieldz.net/)** — the public, SEO-first site covering the tokenization model, investor and issuer solutions, the USDY settlement stablecoin, memberships, events and the mobile app.
-- **[Investor web app](https://app.yieldz.net/)** — Explore, Portfolio and Trade surfaces, plus a profile hub for security, wallets, contacts and notifications.
-- **[Admin portal](https://admin.yieldz.net/)** — an internal console with Google single sign-on and four permission tiers for user and KYC review, liquidity pools, product creation, transactions and yield distribution.
+- **[Investor app](https://app.yieldz.net/)** — Explore, Portfolio and Trade surfaces, plus a profile hub for security, wallets, contacts and notifications.
 - **[Organization portal](https://org.yieldz.net/)** — a self-service console for issuers covering their dashboard, token operations, membership offerings, event-ticket offerings and on-chain deployment.
 
 ## The challenge
 
-Tokenized assets only work if investors can trust them, so the platform has to combine the openness of on-chain markets with the controls of a regulated product. That meant handling identity verification, accreditation and document signing alongside wallet connectivity; keeping the database, the blockchain and the user interface consistent with one another; and giving issuers and administrators the tools to operate the platform without engineering help.
+Tokenized assets only work if investors can trust them, so the platform has to combine the openness of on-chain markets with the controls of a regulated product. That meant handling identity verification, accreditation and document signing alongside wallet connectivity; keeping the database, the blockchain and the user interface consistent with one another; and giving issuers the tools to operate their offerings without engineering help.
 
 ## What was built
 
-- **Onboarding and compliance** — embedded identity verification (Persona), accreditation checks (North Capital) and document signing (DocuSign), wired into one guided flow.
-- **Authentication** — passkeys (WebAuthn), email and SMS one-time codes, authenticator apps and Google sign-in, with service-to-service tokens between back-end services.
+- **Onboarding and compliance** — embedded identity verification, accreditation checks and document signing, wired into one guided flow.
+- **Authentication** — passkeys, email and SMS one-time codes, authenticator apps and Google sign-in.
 - **Peer-to-peer marketplace** — an on-chain order book with limit orders, market orders, edit and cancel flows, and real-time quotes pushed over WebSockets.
 - **Yield engine** — blockchain event listeners and scheduled jobs that verify transactions, take holding snapshots, calculate APY and produce monthly yield summaries and distributions.
-- **Fiat on-ramp and market data** — token purchases with fiat through Onramper, and cached, rate-limited market data proxied through the back end.
+- **Fiat on-ramp and market data** — token purchases with fiat, alongside live market data.
 - **Memberships and events** — purchase, renewal and upgrade flows for tiered memberships and event tickets, configured by issuers in the organization portal.
-- **Notifications and auditing** — in-app, email and real-time notifications, with an audit log across administrative actions.
-- **Shared design system** — a published component library (tokens, cards, tables, filters) used by all of the applications.
-
-## Architecture
-
-The system is a set of independent services rather than a monolith: a core REST and WebSocket API, a background-jobs worker built on BullMQ and Redis, and a deterministic calculator service for investment projections, backed by PostgreSQL through Prisma with a modular schema. The front ends are Next.js App Router applications using Redux Toolkit and React Query. Services are containerised and deployed to Kubernetes with Helm across development, QA, UAT and production environments, with secrets held in AWS Secrets Manager and errors tracked in Sentry.
+- **Notifications** — in-app, email and real-time notifications.
+- **Shared design system** — a published component library (tokens, cards, tables, filters) used across the applications.
 
 ## Industry
 

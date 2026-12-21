@@ -1,6 +1,7 @@
 import { Award, Download, GraduationCap, MapPin, Mail, Sparkles, Wrench } from "lucide-react";
 import CareerTimeline from "@/components/resume/CareerTimeline";
 import PageHeader from "@/components/shared/PageHeader";
+import ResponsiveImage from "@/components/shared/ResponsiveImage";
 import SocialIcon from "@/components/shared/SocialIcon";
 import { Badge } from "@/components/shared/Badge";
 import { BreadcrumbListSchema } from "@/components/shared/JsonLd";
@@ -147,19 +148,44 @@ export default function ResumePage() {
                 </h2>
                 <ul className="space-y-4">
                   {certifications.map((c) => (
-                    <li key={c.name} className={card}>
-                      <h3 className="font-semibold text-slate-900 dark:text-white text-sm">
-                        {c.url ? (
-                          <a href={c.url} target="_blank" rel="noopener noreferrer" className="hover:underline">
-                            {c.name}
-                          </a>
-                        ) : (
-                          c.name
+                    <li key={c.name} className={`${card} flex items-start gap-4`}>
+                      {c.image && c.imageWidth && c.imageHeight && (
+                        <a
+                          href={c.image}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="block w-24 flex-shrink-0 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700 hover:border-brand-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                        >
+                          <ResponsiveImage
+                            src={c.image}
+                            alt={`${c.name} certificate from ${c.issuer}`}
+                            width={c.imageWidth}
+                            height={c.imageHeight}
+                            sizes="96px"
+                            className="w-full h-auto"
+                          />
+                          <span className="sr-only">View certificate image (opens in a new tab)</span>
+                        </a>
+                      )}
+                      <div className="min-w-0">
+                        <h3 className="font-semibold text-slate-900 dark:text-white text-sm">
+                          {c.url ? (
+                            <a href={c.url} target="_blank" rel="noopener noreferrer" className="hover:underline">
+                              {c.name}
+                              <span className="sr-only"> (verify, opens in a new tab)</span>
+                            </a>
+                          ) : (
+                            c.name
+                          )}
+                        </h3>
+                        <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                          {c.issuer}
+                          {c.year ? ` · ${c.year}` : ""}
+                        </p>
+                        {c.url && (
+                          <p className="text-xs text-brand-600 dark:text-brand-400 mt-1">Verifiable credential</p>
                         )}
-                      </h3>
-                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                        {c.issuer} · {c.year}
-                      </p>
+                      </div>
                     </li>
                   ))}
                 </ul>

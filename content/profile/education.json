@@ -1,11 +1,35 @@
 {
   "education": [
     {
-      "institution": "Amritsar College of Engineering and Technology",
-      "degree": "Engineering in Information Technology",
-      "field": "First Class",
-      "period": "Graduated June 2010"
+      "institution": "Amritsar College of Engineering and Technology (Punjab Technical University)",
+      "degree": "Bachelor of Technology, Information Technology",
+      "field": "First Division",
+      "period": "Graduated 2010"
     }
   ],
-  "certifications": []
+  "certifications": [
+    {
+      "name": "Claude Code in Action",
+      "issuer": "Anthropic",
+      "year": 2026,
+      "url": "https://verify.skilljar.com/c/ijcvbrjyazd7",
+      "image": "/images/certificates/claude-code-in-action.png",
+      "imageWidth": 1287,
+      "imageHeight": 994
+    },
+    {
+      "name": "Introduction to Model Context Protocol",
+      "issuer": "Anthropic",
+      "url": "",
+      "image": "/images/certificates/model-context-protocol.png",
+      "imageWidth": 1287,
+      "imageHeight": 994
+    },
+    {
+      "name": "Oracle9i Database Administrator Certified Associate",
+      "issuer": "Oracle",
+      "year": 2009,
+      "url": ""
+    }
+  ]
 }

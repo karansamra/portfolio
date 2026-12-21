@@ -1,0 +1,301 @@
+---
+title: "Backend Logging Design and Implementation"
+description: "A consistent, secure logging framework for Node.js backends: structured JSON logs, per-environment transports, rotation, retention and privacy rules."
+date: "2025-10-22"
+category:
+  - Backend
+tags:
+  - Logging
+  - Structured Logs
+  - Node.js
+  - Observability
+coverImage: "/images/blog/backend-logging-design-and-implementation.jpg"
+coverAlt: "A server icon with a log file on a dark teal background"
+featured: false
+status: published
+---
+## Objective
+
+To establish a consistent, scalable, and secure logging framework for Node.js (Express) backend services that ensures observability, performance, and maintainability across all environments.
+
+## Log Structure & Format
+
+### Format
+
+Use **structured JSON logs** - machine-readable, consistent, and easy to index in centralized monitoring systems.
+
+**Example Structure:**
+
+```json
+{
+  "timestamp": "2025-10-22T09:45:12.320Z",
+  "level": "info",
+  "service": "core-api",
+  "env": "production",
+  "message": "User login successful",
+  "context": {
+    "userId": "u12345",
+    "ip": "192.168.0.10",
+    "method": "POST",
+    "path": "/login"
+  }
+}
+```
+
+### Format Justification
+
+- JSON ensures uniformity across services
+- Easily parsable by CloudWatch, Sentry, or Grafana Loki
+- Enables structured search, filtering, and alerting
+
+## Environment-Specific Configurations
+
+Each environment should have its own logging verbosity and transport configurations.
+
+```markdown
+| Environment      | Log Level | Transport                | Rotation Days |
+| ---------------- | --------- | ------------------------ | ------------- |
+| Development      | `debug`   | Console & File           | 3             |
+| Staging (QA/UAT) | `info`    | File, CloudWatch, Sentry | 7             |
+| Production       | `error`   | File, CloudWatch, Sentry | 14            |
+```
+
+Use environment variables or config files:
+
+```bash
+LOG_LEVEL=debug | info | error
+LOG_TRANSPORT=console | file
+LOG_ROTATION_DAYS=7
+LOG_SERVICE_NAME=core-api
+```
+
+Configuration is loaded dynamically - no code changes needed per environment.
+
+### How the configuration will be applied and work
+
+Think of `LOG_LEVEL` as a **minimum severity threshold**.  
+It controls _which logs are recorded or shown_ based on their priority.
+
+```markdown
+| Log Level  | Logs Included                                 |
+| ---------- | --------------------------------------------- |
+| `DEBUG`    | All logs (DEBUG, INFO, WARN, ERROR, CRITICAL) |
+| `INFO`     | INFO, WARN, ERROR, CRITICAL _(not DEBUG)_     |
+| `WARN`     | WARN, ERROR, CRITICAL                         |
+| `ERROR`    | ERROR, CRITICAL _(only errors and higher)_    |
+| `CRITICAL` | CRITICAL only                                 |
+```
+
+```
+LOG_LEVEL=DEBUG → logs everything
+LOG_LEVEL=INFO → logs INFO, WARN, ERROR, CRITICAL
+LOG_LEVEL=ERROR → logs ERROR and CRITICAL only
+```
+
+### Understanding `LOG_TRANSPORT`
+
+This defines **where** the logs are sent/output.
+
+Common options:
+
+- `LOG_TRANSPORT=console` → Logs appear in the terminal / stdout
+- `LOG_TRANSPORT=file` → Logs are written to a log file (e.g. `logs/core-api-2025-10-24.log`)
+
+If you set `LOG_TRANSPORT=file`, it does **not** automatically log to the console **unless your logger is configured to have multiple transports**.
+
+If you need both, you should configure it like this:
+
+```bash
+LOG_TRANSPORT=console,file
+```
+
+_Once the product is on Production, we can think of adding more transports like CloudWatch and Sentry_
+
+```markdown
+| Environment     | LOG_LEVEL | LOG_TRANSPORT  | Notes                          |
+| --------------- | --------- | -------------- | ------------------------------ |
+| **Development** | `DEBUG`   | `console`      | Detailed logs for debugging    |
+| **Staging**     | `INFO`    | `console,file` | Record everything important    |
+| **Production**  | `ERROR`   | `file`         | Clean console, persistent logs |
+```
+
+## Log Rotation & Retention
+
+### Problem
+
+Unbounded log files can:
+
+- Fill disk space
+- Impact I/O performance
+- Cause server crashes
+
+### Solution
+
+Use **log rotation** with defined retention policy.
+
+Example policy:
+
+- Rotate logs daily
+- Retain for 7–14 days
+- Auto-delete or archive older files
+
+## Centralized Log Management
+
+Avoid isolated local logs. All logs must feed into a **centralized monitoring system**.
+
+**Options:**
+
+- AWS **CloudWatch Logs**
+- **Sentry** for error tracking
+- **Grafana Loki** for observability
+
+**Key Requirements:**
+
+- JSON ingestion format
+- Uniform log schema
+- Log forwarder (CloudWatch Agent)
+
+## Security & Privacy
+
+### Do Not Log:
+
+- Passwords
+- Tokens / API keys
+- Financial data (card, CVV, bank info)
+- PII (emails, phone numbers, Aadhaar, etc.)
+
+### Enforcement
+
+Implement a **log scrubber utility** using **Pino redaction rules**.
+
+Example:
+
+```javascript
+const logger = pino({
+  redact: {
+    paths: ['req.headers.authorization', 'user.password', 'user.email'],
+    censor: '[REDACTED]',
+  },
+});
+```
+
+## Core Design Philosophy
+
+### Key Principles
+
+1. **Statelessness:** Logging functions are pure and context-independent
+2. **Dependency Injection:** Loggers are passed explicitly, not imported globally
+3. **Configuration-driven initialization:** No environment hardcoding
+4. **Functional Composition:** Allow easy mocking/testing
+
+### Pattern: Factory + Dependency Injection
+
+```javascript
+// logger.js
+import pino from 'pino';
+
+export const createLogger = (config) => {
+  return pino({
+    level: config.level,
+    transport:
+      config.transport === 'file' ? { target: 'pino/file', options: { destination: './logs/app.log' } } : undefined,
+    redact: {
+      paths: ['req.headers.authorization', 'user.password'],
+      censor: '[REDACTED]',
+    },
+  });
+};
+```
+
+Usage:
+
+```javascript
+// index.js
+import { createLogger } from './logger.js';
+
+const config = {
+  level: process.env.LOG_LEVEL || 'info',
+  transport: process.env.LOG_TRANSPORT || 'file',
+};
+
+const log = createLogger(config);
+log.info('Service started');
+```
+
+## Pino Example - Log Rotation
+
+Use **pino-daily-rotate-file** for rotating logs.
+
+```bash
+npm install pino pino-pretty pino-daily-rotate-file
+```
+
+```javascript
+// logger.js
+import pino from 'pino';
+import { createStream } from 'pino-daily-rotate-file';
+import { multistream } from 'pino-multi-stream';
+import pretty from 'pino-pretty';
+
+const streams = [
+  { stream: pretty({ colorize: true }) },
+  {
+    stream: createStream({
+      filename: './logs/app-%DATE%.log',
+      dateFormat: 'YYYY-MM-DD',
+      maxFiles: '14d', // This should be picked by the environment configuration
+    }),
+  },
+];
+
+export const createLogger = (config) => pino({ level: config.level }, multistream(streams));
+```
+
+Usage:
+
+```javascript
+const log = createLogger({ level: 'info' });
+log.info('Application started');
+```
+
+This ensures:
+
+- Daily log rotation
+- Auto-deletion after 14 days
+- Console + file dual output
+
+## Pino Example - Environment-Based Logging
+
+```javascript
+// config.js
+export const config = {
+  env: process.env.NODE_ENV || 'development',
+  level: process.env.NODE_ENV === 'production' ? 'error' : process.env.NODE_ENV === 'qa' ? 'info' : 'debug',
+  transport: process.env.NODE_ENV === 'development' ? 'console' : 'file',
+};
+```
+
+```javascript
+// logger.js
+import { config } from './config.js';
+import { createLogger } from './logger-factory.js';
+
+const log = createLogger(config);
+
+log.debug('Debug info'); // Visible only in development
+log.error('Critical error'); // Always logged
+```
+
+## Implementation Checklist
+
+```markdown
+| Step | Task                                | Owner        |
+| ---- | ----------------------------------- | ------------ |
+| 1    | Define `.env` log parameters        | DevOps       |
+| 2    | Implement `logger.js` factory       | Backend Team |
+| 3    | Integrate into all services         | Dev Team     |
+| 4    | Add scrubber & redaction            | Lead Dev     |
+| 5    | Configure CloudWatch ingestion      | DevOps       |
+| 6    | Define retention policy (7–14 days) | Ops          |
+| 7    | Add monitoring dashboards           | Ops          |
+```

@@ -4,7 +4,8 @@ import Expertise from "@/components/sections/Expertise";
 import CallToAction from "@/components/sections/CallToAction";
 import ResponsiveImage from "@/components/shared/ResponsiveImage";
 import { BreadcrumbListSchema } from "@/components/shared/JsonLd";
-import { getAbout, getExpertise } from "@/lib/profile";
+import Testimonials from "@/components/sections/Testimonials";
+import { getAbout, getExpertise, getTestimonials } from "@/lib/profile";
 import { yearsOfExperience } from "@/lib/profile-stats";
 import { buildMetadata } from "@/lib/metadata";
 import { site } from "@/lib/site";
@@ -69,6 +70,7 @@ export default function AboutPage() {
         items={about.consultingApproach}
         numbered
       />
+      <Testimonials items={getTestimonials()} tinted />
       <CallToAction availability={site.availability} />
     </>
   );

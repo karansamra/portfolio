@@ -19,7 +19,7 @@ export default function CodeBlock({ children, ...props }: React.ComponentProps<"
     <div className="relative group my-6">
       <pre
         ref={preRef}
-        className="bg-slate-900 dark:bg-slate-950 rounded-xl overflow-x-auto p-0"
+        className="bg-slate-900 dark:bg-slate-950 rounded-xl overflow-x-auto p-0 [&>code:not([class*=language-])]:block [&>code:not([class*=language-])]:bg-transparent! [&>code:not([class*=language-])]:text-slate-100! [&>code:not([class*=language-])]:p-6! [&>code:not([class*=language-])]:rounded-none! [&>code:not([class*=language-])]:text-sm [&>code:not([class*=language-])]:leading-relaxed"
         {...props}
       >
         {children}

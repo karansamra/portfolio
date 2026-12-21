@@ -1,19 +1,19 @@
 [
   {
-    "company": "Debut Infotech · Mohali, Punjab",
+    "company": "Debut Infotech · Amritsar, Punjab (Remote)",
     "role": "Head of Engineering",
     "startDate": "2023-12",
-    "endDate": null,
+    "endDate": "2026-11",
     "icon": "rocket",
-    "summary": "Own technical strategy, engineering procedures and delivery quality across projects — from architecture and security to code review, technology selection and technical hiring.",
+    "summary": "Provided technical leadership, architectural direction and end-to-end engineering oversight across multiple projects — from architecture and security to code review, technology selection, delivery lifecycle and technical hiring.",
     "technologies": [],
     "highlights": [
-      "Plan technical strategies and make key technical choices across projects",
-      "Establish engineering procedures, coding standards and patterns",
-      "Ensure software security measures and enforce manual and automated code reviews",
-      "Select and deploy cutting-edge technologies; validate algorithms and prototype development",
-      "Conduct technical hiring, allocate resources across projects and assign roles by proficiency",
-      "Create training documentation and facilitate communication between teams"
+      "Defined scalable application architectures and made critical technology decisions across projects",
+      "Established engineering standards, procedures, coding patterns and best practices",
+      "Led and mentored development teams; conducted technical reviews and managed technical risk and debt",
+      "Enforced software security measures and manual and automated code reviews",
+      "Oversaw the delivery lifecycle across development, QA and UAT: release planning, CI/CD, infrastructure coordination, deployment readiness and production handover",
+      "Conducted technical hiring, allocated resources across projects and created training documentation"
     ]
   },
   {
@@ -37,7 +37,7 @@
     "company": "Seasia Infotech · Mohali, Punjab",
     "role": "Principal Consultant, Software Development",
     "startDate": "2018-07",
-    "endDate": "2022-04",
+    "endDate": "2022-05",
     "icon": "layers",
     "summary": "Responsible for the technical aspects of the software development flow in a team, while continuing to program as a full-stack developer.",
     "technologies": [],
@@ -49,10 +49,22 @@
     ]
   },
   {
+    "company": "RoundGlass · Mohali, Punjab",
+    "role": "Associate, Engineering",
+    "startDate": "2018-03",
+    "endDate": "2018-07",
+    "icon": "briefcase",
+    "summary": "Software engineer in the engineering team.",
+    "technologies": [],
+    "highlights": [
+      "Contributed as a software engineer within the product engineering team"
+    ]
+  },
+  {
     "company": "TBL Tech Nerds, LLC · Denver, Colorado",
-    "role": "Senior Software Developer (Team Lead)",
+    "role": "Team Lead, Software Development",
     "startDate": "2017-09",
-    "endDate": "2018-06",
+    "endDate": "2018-02",
     "icon": "briefcase",
     "summary": "Delivered features end to end — design, development, testing, deployment and maintenance — and provided technical leadership in a fast-paced environment.",
     "technologies": [],

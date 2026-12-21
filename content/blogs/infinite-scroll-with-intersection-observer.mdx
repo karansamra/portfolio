@@ -1,0 +1,218 @@
+---
+title: "Infinite Scroll with Intersection Observer"
+description: "Implement infinite scroll without scroll listeners, using the Intersection Observer API to load more records as the user reaches the end of a list."
+date: "2024-10-11"
+category:
+  - Frontend
+tags:
+  - Infinite Scroll
+  - Intersection Observer
+  - JavaScript
+  - Event Handling
+coverImage: "/images/blog/infinite-scroll-with-intersection-observer.jpg"
+coverAlt: "A phone showing an endlessly scrolling article feed"
+featured: false
+status: published
+---
+## Implementing Infinite Scroll Using Intersection Observer
+
+Objective: We want to load more records as the user scrolls down in a container (a box)
+
+<Figure src="/images/blog/infinite-scroll-with-intersection-observer/intersection-observer.png" alt="Intersection Observer Image" width={860} height={800} />
+
+### Step 1: Basic HTML Structure
+
+- A scrollable container (\#box) that holds the records.
+- A \#loading element at the bottom, which we’ll use to detect when to load more records.
+
+```html
+<div id="box">
+  <!-- This is where the records will be added dynamically -->
+</div>
+<div id="loading">Loading more records...</div>
+```
+
+Explanation:
+
+- #box is the container where we’ll show the data.
+- #loading will be at the bottom, and when it comes into view, we’ll trigger the loading of new data.
+
+### Step 2: Add CSS for Styling
+
+Let’s style the box and records so that the box is scrollable and the records are visible.
+
+```css
+#box {
+  height: 400px; /* Set a fixed height for scrolling */
+  overflow-y: scroll; /* Enable vertical scrolling */
+  border: 1px solid \#ccc; /* Add a border to make it visible */
+}
+
+.item {
+  padding: 20px; /* Add padding for each record */
+  border-bottom: 1px solid \#ddd; /* Separate records with a line */
+}
+
+#loading {
+  text-align: center;
+  margin-top: 10px;
+}
+```
+
+Explanation:
+
+- #box will be scrollable with a fixed height.
+- .item is the class for each record, and we’ve added padding and borders for better visibility.
+
+### Step 3: Set Up JavaScript for Handling Records
+
+#### Step 3.1: Simulate an API Call to Load Data
+
+We’ll create a mock API call using the loadRecords function. This simulates fetching records from the server, which can be replaced with a real API later.
+
+```js
+function loadRecords(page) {
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      const records = [];
+      for (let i = 1; i <= 10; i++) {
+        records.push(`Record ${(page - 1) * 10 + i}`);
+      }
+      resolve(records);
+    }, 1000);
+  });
+}
+```
+
+Explanation:
+
+- loadRecords(page) returns a promise that simulates an API call using setTimeout.
+- We’re generating 10 records at a time, based on the page number (you can adjust this as per your actual API response).
+
+#### Step 3.2: Display the Records in the Box
+
+Let’s add a function that will append the fetched records to our \#box element.
+
+```js
+function appendRecords(records) {
+  const box = document.getElementById('box');
+
+  records.forEach((record) => {
+    const div = document.createElement('div');
+    div.classList.add('item');
+    div.textContent = record;
+    box.appendChild(div);
+  });
+}
+```
+
+Explanation:
+
+- appendRecords takes an array of records and adds each one as a div inside the \#box container.
+
+### Step 4: Detect When to Load More Records
+
+We’ll now use the Intersection Observer API to detect when the \#loading element (at the bottom) comes into view, and trigger the loading of new records.
+
+```js
+function handleIntersect(entries) {
+  if (entries[0].isIntersecting) {
+    // Increase the page number
+    currentPage++;
+
+    // Show the loading text
+    loading.style.display = 'block';
+
+    // Load new records from the API
+    loadRecords(currentPage).then((newRecords) => {
+      appendRecords(newRecords);
+
+      // Hide the loading text after records are added
+      loading.style.display = 'none';
+    });
+  }
+}
+
+const observer = new IntersectionObserver(handleIntersect, {
+  root: document.getElementById('box'), // Observe the scrolling in the \#box container
+  threshold: 0.5, // Load when 50% of the \#loading element is visible
+});
+
+observer.observe(document.getElementById('loading')); // Observe the \#loading element
+```
+
+Explanation:
+
+- IntersectionObserver observes when the \#loading element is visible within the \#box container.
+- When \#loading becomes 50% visible, it triggers the handleIntersect function, which loads new records.
+
+### Step 5: Putting It All Together
+
+Here’s the complete JavaScript code:
+
+```js
+let currentPage = 1;
+const loading = document.getElementById('loading');
+
+function loadRecords(page) {
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      const records = [];
+      for (let i = 1; i <= 10; i++) {
+        records.push(`Record ${(page - 1) * 10 + i}`);
+      }
+      resolve(records);
+    }, 1000);
+  });
+}
+
+// Function to append records to the #box
+function appendRecords(records) {
+  const box = document.getElementById('box');
+  records.forEach((record) => {
+    const div = document.createElement('div');
+    div.classList.add('item');
+    div.textContent = record;
+    box.appendChild(div);
+  });
+}
+
+// Function to handle intersection (when #loading becomes visible)
+function handleIntersect(entries) {
+  if (entries[0].isIntersecting) {
+    currentPage++;
+    loading.style.display = 'block';
+
+    loadRecords(currentPage).then((newRecords) => {
+      appendRecords(newRecords);
+      loading.style.display = 'none';
+    });
+  }
+}
+
+// Setup Intersection Observer
+const observer = new IntersectionObserver(handleIntersect, {
+  root: document.getElementById('box'), // Observing within #box
+  threshold: 0.5, // Trigger when 50% of #loading is visible
+});
+
+// Start observing the #loading element
+observer.observe(loading);
+
+// Initial load of records
+loadRecords(currentPage).then((initialRecords) => {
+  appendRecords(initialRecords);
+});
+```
+
+### How It Works Step-by-Step:
+
+1. Initial Load: When the page loads, the first batch of records (page 1\) is loaded and displayed in \#box.
+2. Scroll Detection: As the user scrolls down, the IntersectionObserver monitors the visibility of the \#loading element.
+3. API Trigger: When the \#loading element becomes visible, a new batch of records is fetched from the mock API (loadRecords).
+4. Append New Records: The new records are appended to the \#box, and the process repeats as the user scrolls further.
+
+### Benefits of Using Intersection Observer:
+
+- Efficient: The observer only triggers when the \#loading element is visible, reducing the number of unnecessary API calls.
+- Smooth: This approach creates a smooth infinite scroll experience without overloading the page.

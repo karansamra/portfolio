@@ -28,3 +28,7 @@ npm-debug.log*
 .vercel
 .netlify
 .wrangler
+
+# private certificate scans (contain ID numbers) - never commit or deploy
+/assets-src/certificates/
+/public/certificates/

@@ -1,0 +1,541 @@
+---
+title: "In-App Notifications with REST and WebSockets"
+description: "Designing in-app notifications: the API contract, cursor pagination, fan-out through background workers, and the client sync flow with WebSockets."
+date: "2025-12-05"
+category:
+  - System Design
+  - Backend
+tags:
+  - Notifications
+  - WebSocket
+  - REST API
+  - Real-Time
+coverImage: "/images/blog/in-app-notifications-rest-and-websockets.jpg"
+coverAlt: "A yellow notification bell with a red unread badge"
+featured: false
+status: published
+---
+## Notifications APIs - API Contract (Clean, RESTful)
+
+### Create Notification
+
+Used by admin/system to send notification to a user or channel.  
+**POST /notifications**
+
+### Get Notifications (Cursor Pagination)
+
+**GET /notifications?limit=20\&cursor=notif_cursor_token**  
+This returns the user's individual notifications
+
+```
+| Param  | Default | Notes                               |
+| ------ | ------- | ----------------------------------- |
+| limit  | 20      | Max 50 recommended                  |
+| cursor | null    | Encoded timestamp or notificationId |
+```
+
+### Cursor-Based Pagination Logic (Prisma)
+
+Cursor is usually the **Notification.createdAt** or `id`.
+
+```javascript
+const notifications = await prisma.userNotification.findMany({
+  where: { userId },
+  take: limit + 1,
+  cursor: cursor ? { notificationId: cursor } : undefined,
+  orderBy: {
+    notification: { createdAt: 'desc' },
+  },
+  include: {
+    notification: true,
+  },
+});
+
+// Determine next cursor
+const hasMore = notifications.length > limit;
+if (hasMore) notifications.pop();
+
+const nextCursor = hasMore ? notifications[notifications.length - 1].notificationId : null;
+```
+
+> NOTE: Please note we have passed => take: limit + 1
+> And it helps in: has more logic
+
+### Mark Notification as Read
+
+**PATCH /notifications/:id/read**
+
+### Mark All Notifications as Read
+
+**PATCH /notifications/read-all**
+
+### Unread Count
+
+**GET /notifications/unread-count**
+
+### Delete User Notification
+
+**DELETE /notifications/:id**  
+_(Does NOT delete main Notification, only removes mapping)_  
+_Most of the time notification delete provision is not provided_
+
+---
+
+## Which API to call When?
+
+The **unread count** comes from **two places**:
+
+1. **REST API** → Reliable, initial load
+2. **WebSocket (real-time)** → Instant updates when something changes
+
+### 1\. When the Frontend FIRST loads (App Startup)
+
+This is required because:
+
+- User may have unread notifications from previous sessions
+- User may be offline sometimes
+- WebSocket may not yet be connected
+
+**Call the unread count API**
+
+**GET /notifications/unread-count**
+
+Use it during:
+
+- App bootstrap
+- Page reload
+- User login
+
+### 2\. When User Opens Notifications Dropdown/List
+
+When user clicks the bell 🔔 or opens the notifications panel:  
+**Fetch paginated notifications**
+
+**GET /notifications?limit=20**
+
+Why?  
+ Because:
+
+- Only when user opens the panel should you load full details
+- Saves bandwidth
+- Avoids unnecessary calls
+
+### 3\. Infinite Scroll (Older Notifications)
+
+When the user scrolls down the list:
+
+**Fetch next page**
+
+**GET /notifications?limit=20\&cursor=\{cursor\}**
+
+**Read ⇒ [Infinite Scroll with Intersection Observer](/blogs/infinite-scroll-with-intersection-observer/)**
+
+### 4\. When a Notification Is Marked as Read
+
+If the user:
+
+- Clicks
+- Opens
+- Expands
+- Reads it from the dropdown
+
+Then FE should:
+
+**Call API**  
+**PATCH /notifications/:id/read**  
+FE should also locally decrease count
+
+### 5\. When User Clicks "Mark All as Read"
+
+Call:
+
+**PATCH /notifications/read-all**
+
+FE should also:
+
+- setCount(0)
+- update all notification cards in UI as read
+
+### 6\. Real-Time Updates (WebSocket)
+
+When backend **fans out notifications**, it also emits:  
+Notification:new
+
+Frontend receives New Notification Object(s)
+
+**FE updates:**
+
+- Insert notification at top of list (if open)
+- Increase unread count badge
+
+### 7\. When WebSocket Reconnects (User online/offline)
+
+If the user disconnects (network issues) and reconnects:
+
+**FE should re-fetch unread count**
+
+Why?  
+User may have missed some push notifications.
+
+**Call again:**
+
+**GET /notifications/unread-count**
+
+This guarantees accuracy.
+
+### 8\. Periodic Sync (Optional)
+
+Some production apps sync unread count every 5–10 minutes as a fallback.
+
+_(Only needed if real-time WebSocket is unreliable.)_
+
+---
+
+## Core Working
+
+### Notification Generator and The Core Principle (Fan-Out)
+
+When a notification is created, the backend must deliver it to **each intended recipient**.
+
+Recipients may be:
+
+- A single user
+- A channel
+
+Regardless of how many recipients there are, our final goal is always:
+
+**Create a UserNotification entry per user \+ deliver via WebSocket (if online).**
+
+**High-Level Fan-Out Workflow**
+
+Notification \-\> Targets (Users/Channels) \-\> Expand \-\> UserNotification rows \-\> Deliver
+
+#### Step-by-Step Fan-Out Flow
+
+##### Step 1 -> Backend receives request to create notification
+
+##### Step 2 -> Insert into Notification
+
+##### Step 3 -> Insert into NotificationTarget
+
+##### Step 4 -> Resolve the actual users
+
+If the target is:  
+USER  
+Recipient list \= \[userId\]  
+CHANNEL  
+Recipient list \= all users in that channel  
+ (e.g., query your ChannelMember table)
+
+##### Step 5 -> Fan-Out: create UserNotification rows
+
+Once the backend identifies all intended recipients (either direct users or users of a channel), it expands the notification into individual, per-user records. This is done by inserting one row per user into the **UserNotification** table.  
+This step is critical because:
+
+- Each user must have an independent read/unread state
+- Each user may open the notification at different times
+- Some users may delete their notifications, while others keep them
+- Aggregation, pagination, and unread counts must be user-specific
+
+To ensure scalability, inserts are done in batches (e.g., 500 users per batch).  
+Batching reduces database overhead and speeds up fan-out for large channels.
+
+##### Step 6 -> Trigger Real-Time Delivery
+
+After creating per-user notification records, the backend attempts real-time delivery to currently online users. User presence is tracked via a distributed presence store using WebSocket connection events and periodic heartbeats. Online users are identified through user-specific WebSocket rooms, and notifications are emitted individually to each user’s active connections. Offline users are skipped and later retrieve notifications through REST APIs, ensuring reliability without coupling delivery to WebSocket availability.
+
+> #### 6.1 Establishing User Presence (On WebSocket Connect)
+
+> When a frontend client establishes a WebSocket connection, the backend authenticates the session, resolves the user identity, and associates the connection with a user-specific channel or room. This step establishes the initial online presence for the user but does not by itself guarantee ongoing connectivity.
+
+> Conceptually:
+
+> ```js
+> socket.join(user:\{userId\})
+> markUserOnline(userId, socketId)
+> ```
+
+> #### 6.2 Online Presence Store (Redis)
+>
+> A distributed backend cannot rely on in-memory maps. Presence must be shared across instances → Redis (or equivalent).\
+> Recommended Redis Structure:\
+
+> ```text
+> Key: presence:user:\{userId\}
+> Type: Set
+> Value: socketIds
+> TTL: sliding expiration
+> ```
+
+> ```text
+> presence:user:123 → \{ socket_1, socket_2 \}
+> ```
+
+> Why a Set?\
+>
+> A user may have multiple tabs/devices\
+> Each socket must be tracked independently
+
+> #### 6.3 Heartbeat & TTL Strategy (Keeping Presence Accurate)
+>
+> WebSocket connections can drop silently.
+> So presence must be refreshed continuously.
+
+> Heartbeat Mechanism
+
+> The heartbeat mechanism is initiated by the frontend client. While the application is active, the frontend periodically sends lightweight heartbeat events over the WebSocket connection (typically every 20–30 seconds). Upon receiving each heartbeat, the backend refreshes the user’s presence TTL in the shared presence store. If heartbeats stop due to network issues, browser suspension, or application inactivity, the presence entry naturally expires, marking the user as offline without requiring explicit disconnect events.
+
+> TTL Recommendation
+
+> TTL = 2 × heartbeat interval
+
+> Example:
+> heartbeat every 30s
+> TTL = 60–90s
+
+> On heartbeat:
+>
+> ```text
+> EXPIRE presence:user:\{userId\} 90
+> ```
+
+> If heartbeat stops:
+>
+> - Redis key expires
+> - User automatically considered offline
+
+> No manual cleanup required.
+
+> #### 6.4 Disconnect Handling (Graceful Cleanup)
+>
+> In addition to heartbeat-based expiration, the backend listens for explicit WebSocket disconnect events. On disconnect, the backend removes the corresponding socket identifier from the user’s presence record. If no active sockets remain for a user, the user is immediately considered offline.
+
+> Conceptually:
+>
+> ```text
+> SREM presence:user:\{userId\} socketId
+> IF set empty → delete key
+> ```
+
+> This handles:
+
+> - Browser tab close
+> - Network drop
+> - App crash
+
+> #### 6.5 Determining Online Users During Fan-Out
+>
+> After UserNotification rows are created, the fan-out worker:
+>
+> 1. Iterates over recipient userIds
+> 2. Checks presence store:
+>
+> ```text
+> EXISTS presence:user:\{userId\}
+> ```
+>
+> 3. If present → user is online
+> 4. If not → user is offline (skip WS emit)
+
+> #### 6.6 WebSocket Emission Strategy (Per User)
+>
+> For each online user:
+>
+> ```text
+> emit to room user:\{userId\}
+> ```
+>
+> This ensures:
+>
+> - All active sockets for that user receive the event
+> - Multiple devices/tabs stay in sync
+> - No leakage of recipient lists
+>
+> Important
+>
+> - Emission is fire-and-forget
+> - Backend does not wait for ACK
+> - Delivery guarantee comes from DB, not WS
+
+> #### 6.7 What Happens for Offline Users?
+>
+> Nothing in real-time.
+>
+> Offline users:
+>
+> 1. Already have UserNotification rows created
+> 2. Will fetch notifications later via:
+>
+> ```text
+> GET /notifications
+> GET /notifications/unread-count
+> ```
+>
+> This is intentional and correct.
+
+> #### 6.8 Why Redis Presence Instead of DB?
+>
+> ```
+> | Reason             | Explanation                       |
+> | ------------------ | --------------------------------- |
+> | Low latency        | Presence checks must be fast      |
+> | Ephemeral data     | Online state is not durable       |
+> | Horizontal scaling | Multiple BE instances             |
+> | TTL support        | Auto cleanup of stale connections |
+> ```
+>
+> DB is not suitable for presence tracking.
+
+> #### 6.9 Failure Safety
+>
+> Even if:
+>
+> - WebSocket emission fails
+> - Redis temporarily unavailable
+>
+> No data loss occurs, because:
+>
+> - Notification delivery source of truth = DB
+> - WS is an optimization, not a dependency
+
+**WebSocket emission happens asynchronously inside the same worker loop, but it does not require creating new queue jobs _per batch_.**
+
+##### -> We add a QUEUE between Step 4 and Step 5\*\*
+
+Instead of inserting all user rows immediately, we enqueue the fan-out job so the API returns fast.
+
+API \-\> Create Notification \-\> Create Target \-\> Add Fan-Out Job \-\> Return success
+
+#### Worker (executed asynchronously):
+
+1. Read job from queue
+2. Resolve users
+3. Batch insert UserNotification rows (fast)
+4. Emit WebSocket events
+
+---
+
+## Schema
+
+A **Notification** represents a message/event.  
+A notification can be targeted to:
+
+- A **user**, OR
+- A **channel/group**.
+
+A linking table **NotificationTarget** determines **who the notification is meant for**.
+
+A user-to-channel membership table resolves which users should receive which channel notifications.
+
+A **UserNotification** table expands notifications into per-user rows (either directly targeted or via channel membership) \- this enables:
+
+- read/unread tracking
+- pagination  
+  unread counts
+
+```javascript
+model Notification {
+  id          String                @id @default(uuid())
+  type        String
+  title       String
+  message     String
+  metadata    Json?
+  createdAt   DateTime              @default(now())
+  createdBy   String?
+
+  type        NotificationType      @relation(fields: [typeId], references: [id])
+  targets     NotificationTarget[]
+  userNotifications UserNotification[]
+
+  @@index([createdAt(sort: Desc)])
+}
+```
+
+```javascript
+model NotificationType {
+  id             String      @id @default(uuid())
+  key            String      @unique
+  description    String?
+  metadataSchema Json?       // Optional: define expected metadata structure
+
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  notifications  Notification[]
+}
+```
+
+The metadata column in the Notification table is a flexible JSON field used to store _contextual information_ related to the notification. It allows your system to attach dynamic, structured data without changing the DB schema every time requirements change. |
+
+```
+| Notification Type | Extra Data Needed          | Cannot be predefined in fixed columns |
+| ----------------- | -------------------------- | ------------------------------------- |
+| Order Update      | orderId, status            | Dynamic per event                     |
+| Message           | conversationId, senderName | Varies by context                     |
+| System Alert      | severity, link             | Depends on alert type                 |
+| Task Assigned     | taskId, dueDate            | Different structure                   |
+| Document Verified | documentType, fileURL      | Not reusable columns                  |
+```
+
+```javascript
+enum TargetType {
+  USER
+  CHANNEL
+}
+```
+
+```javascript
+model NotificationTarget {
+  id             String        @id @default(uuid())
+  notificationId String
+  targetType     TargetType
+  userId         String?       // when targetType = USER
+  channelId      String?       // when targetType = CHANNEL
+
+  notification   Notification  @relation(fields: [notificationId], references: [id])
+  channel        Channel?      @relation(fields: [channelId], references: [id])
+
+  @@index([targetType])
+  @@index([userId])
+  @@index([channelId])
+}
+```
+
+```javascript
+model Channel {
+  id        String     @id @default(uuid())
+  name      String
+
+  members   ChannelMember[]
+  targets   NotificationTarget[]
+}
+```
+
+```javascript
+model ChannelMember {
+  id        String  @id @default(uuid())
+  channelId String
+  userId    String
+
+  channel   Channel @relation(fields: [channelId], references: [id])
+
+  @@index([channelId])
+  @@index([userId])
+}
+```
+
+```javascript
+model UserNotification {
+  id             String       @id @default(uuid())
+  userId         String
+  notificationId String
+  isRead         Boolean      @default(false)
+  readAt         DateTime?
+
+  notification   Notification @relation(fields: [notificationId], references: [id])
+
+  @@index([userId])
+  @@index([userId, isRead])
+  @@index([notificationId])
+}
+```
