@@ -1,6 +1,7 @@
 "use client";
 
-import { motion } from "framer-motion";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { motion, useScroll, useTransform, type MotionValue } from "framer-motion";
 import Link from "next/link";
 import { ArrowRight, Clock, UserRound } from "lucide-react";
 import { SectionHeader } from "@/components/shared/SectionHeader";
@@ -8,7 +9,74 @@ import { Badge, badgeVariantFor } from "@/components/shared/Badge";
 import ProjectThumb from "./ProjectThumb";
 import type { ProjectMeta } from "@/lib/projects";
 
+/**
+ * "Stacking cards" effect: each project card sticks while the next one slides over it, and the cards
+ * underneath shrink slightly. Works on every screen size; turned off only for visitors who prefer reduced
+ * motion (they get a plain list).
+ */
+function useStackedCards() {
+  const [enabled, setEnabled] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-reduced-motion: no-preference)");
+    const update = () => setEnabled(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+  return enabled;
+}
+
+function StackItem({
+  index,
+  count,
+  progress,
+  enabled,
+  children,
+}: {
+  index: number;
+  count: number;
+  progress: MotionValue<number>;
+  enabled: boolean;
+  children: (style: { scale: MotionValue<number> } | undefined) => ReactNode;
+}) {
+  // Cards underneath end up a little smaller than the one on top (the last card stays at full size).
+  const scale = useTransform(progress, [index / count, 1], [1, 1 - (count - 1 - index) * 0.05]);
+
+  // Where the card sticks. Normally just below the header; a card taller than the screen (phones) sticks
+  // with its bottom edge in view instead, so its text stays readable while the next card slides over it.
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [top, setTop] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    const el = ref.current;
+    if (!enabled || !el) return;
+    const measure = () => {
+      const wide = window.innerWidth >= 1024;
+      const step = wide ? 14 : 8;
+      const wanted = (wide ? 96 : 76) + index * step;
+      const fits = window.innerHeight - el.offsetHeight - 16 - (count - 1 - index) * step;
+      setTop(Math.round(Math.min(wanted, fits)));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [enabled, index, count]);
+
+  return (
+    <div ref={ref} className={enabled ? "sticky" : undefined} style={enabled ? { top } : undefined}>
+      {children(enabled ? { scale } : undefined)}
+    </div>
+  );
+}
+
 export default function FeaturedProjects({ projects }: { projects: ProjectMeta[] }) {
+  const stackRef = useRef<HTMLDivElement | null>(null);
+  const enabled = useStackedCards();
+  const { scrollYProgress } = useScroll({ target: stackRef, offset: ["start start", "end end"] });
   if (projects.length === 0) return null;
 
   return (
@@ -21,10 +89,12 @@ export default function FeaturedProjects({ projects }: { projects: ProjectMeta[]
           description="Products I have led and delivered — the problem, my role, the technology and the outcomes."
         />
 
-        <div className="space-y-8">
+        <div ref={stackRef} className="space-y-8">
           {projects.map((project, i) => (
+            <StackItem key={project.slug} index={i} count={projects.length} progress={scrollYProgress} enabled={enabled}>
+              {(stackStyle) => (
             <motion.article
-              key={project.slug}
+              style={stackStyle ? { ...stackStyle, transformOrigin: "top center" } : undefined}
               initial={{ opacity: 0, y: 32 }}
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true, margin: "-60px" }}
@@ -93,6 +163,8 @@ export default function FeaturedProjects({ projects }: { projects: ProjectMeta[]
                 </div>
               </Link>
             </motion.article>
+              )}
+            </StackItem>
           ))}
         </div>
 
