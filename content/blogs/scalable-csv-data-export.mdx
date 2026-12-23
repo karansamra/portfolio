@@ -19,7 +19,7 @@ status: published
 
 ---
 
-## 1\. Overview
+## 1. Overview
 
 This system enables scalable, efficient, and secure CSV exports for large datasets.  
 Exports run **asynchronously** via a background queue and worker. The frontend polls the export status and fetches the final file via an S3 presigned URL.
@@ -34,7 +34,7 @@ Exports run **asynchronously** via a background queue and worker. The frontend p
   - **\> 5,000 rows → Email download**
 - **Both delivery modes are async through the worker. No synchronous paths.**
 
-## 2\. High-Level Architecture
+## 2. High-Level Architecture
 
 ### Flow Summary
 
@@ -63,7 +63,7 @@ Exports run **asynchronously** via a background queue and worker. The frontend p
 5. **When COMPLETE → FE calls `GET /exports/:id/download`**  
    Core generates presigned URL.
 
-## 3\. Database Design
+## 3. Database Design
 
 ### Table: csv_exports
 
@@ -94,7 +94,7 @@ CREATE INDEX idx_csv_exports_user ON csv_exports (user_id);
 CREATE INDEX idx_csv_exports_status ON csv_exports (status);
 ```
 
-## 4\. API Design
+## 4. API Design
 
 ### 4.1 Request CSV Export
 
@@ -193,7 +193,7 @@ Expires: 600 // 10 minutes
 }
 ```
 
-## 5\. Worker – BullMQ Processor
+## 5. Worker – BullMQ Processor
 
 ### Key Settings
 
@@ -203,15 +203,15 @@ Expires: 600 // 10 minutes
 
 ### Worker Steps
 
-#### 1\. --> Fetch export record
+#### 1. --> Fetch export record
 
 Validate it is still valid (PENDING).
 
-#### 2\. --> Mark PROCESSING
+#### 2. --> Mark PROCESSING
 
-#### 3\. --> Build query based on type and filters
+#### 3. --> Build query based on type and filters
 
-#### 4\. --> Initiate S3 Multipart Upload
+#### 4. --> Initiate S3 Multipart Upload
 
 ```js
 const multipart \= await s3.createMultipartUpload({
@@ -221,11 +221,11 @@ ContentType: "text/csv"
 }).promise();
 ```
 
-#### 5\. Fetch data in batches (500 rows)
+#### 5. Fetch data in batches (500 rows)
 
 Use cursor-based pagination (no OFFSET).
 
-#### 6\. Convert each batch to CSV and upload as part
+#### 6. Convert each batch to CSV and upload as part
 
 Upload:
 
@@ -237,24 +237,24 @@ uploadPart({
 });
 ```
 
-#### 7\. Track `row_count` for progress
+#### 7. Track `row_count` for progress
 
-#### 8\. Complete multipart upload
+#### 8. Complete multipart upload
 
 ```js
 s3.completeMultipartUpload({ ... })
 ```
 
-#### 9\. Mark COMPLETED \+ store s3_key
+#### 9. Mark COMPLETED + store s3_key
 
-#### 10\. If delivery_mode \= EMAIL → send email
+#### 10. If delivery_mode = EMAIL → send email
 
 Email contains:
 
 - "Your CSV export is ready"
 - A link to `GET /exports/:id/downloadEmail` OR direct signed URL (24h TTL)
 
-## 6\. Frontend Flow
+## 6. Frontend Flow
 
 #### User clicks Export
 
@@ -270,7 +270,7 @@ Email contains:
 - If **BROWSER**: call `/download` → download file immediately
 - If **EMAIL**: show `"Your export is large. We'll email the link."`
 
-## 7\. Additional Considerations
+## 7. Additional Considerations
 
 #### 7.1 Queue Tuning
 
@@ -306,7 +306,7 @@ Add metrics:
 - Rows processed
 - Failures
 
-## 8\. Delivery Mode Enforcement
+## 8. Delivery Mode Enforcement
 
 #### Rule
 

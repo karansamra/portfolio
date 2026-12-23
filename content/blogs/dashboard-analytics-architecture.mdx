@@ -14,7 +14,7 @@ coverAlt: "A person pointing at a business analytics dashboard on a curved monit
 featured: false
 status: published
 ---
-## 1\. Overview
+## 1. Overview
 
 Modern software platforms require fast, accurate, and visually rich dashboards that reflect real-time system activity. These dashboards generally aggregate data from multiple operational entities \- such as users, sessions, transactions, events, and logs \- and transform them into daily, hourly, or near-real-time analytics.
 
@@ -26,7 +26,7 @@ A well-designed analytics system must ensure:
 - Scalability as data volume grows
 - Flexibility to build multiple dashboards from the same analytical layer
 
-## 2\. High-Level Architectural Principles
+## 2. High-Level Architectural Principles
 
 ### 2.1. Event-Driven Processing
 
@@ -91,7 +91,7 @@ Depending on scale, options include:
   - Compression is fantastic (storage cost drops heavily)
   - Built for real-time analytics
 
-## 3\. Data Flow Summary
+## 3. Data Flow Summary
 
 1. **Core Operational DB** → records raw entity data
 2. **Event Generation** → every change emits an event
@@ -102,7 +102,7 @@ Depending on scale, options include:
 
 <Figure src="/images/blog/dashboard-analytics-architecture/analytics-implementation-flow.png" alt="Analytics Implementation Flow" width={2081} height={3625} />
 
-## 4\. Types of Consolidations
+## 4. Types of Consolidations
 
 Dashboards often require different types of consolidations to provide meaningful insights. Below are the consolidation types with their corresponding schema designs.
 
@@ -299,7 +299,7 @@ CREATE TABLE event_logs (
 );
 ```
 
-## 5\. Frontend Dashboard Layer
+## 5. Frontend Dashboard Layer
 
 Dashboards should:
 
@@ -316,7 +316,7 @@ Dashboards should:
 - WebSockets \- Not Recommended for GV
   - Too heavy unless you’re building a live chat UI.
 
-## 6\. The Benefits We Have with This Architecture
+## 6. The Benefits We Have with This Architecture
 
 - Zero load on primary DB
 - Consistent, fast dashboards

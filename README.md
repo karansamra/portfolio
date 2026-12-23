@@ -251,7 +251,7 @@ fully readable without JavaScript.
 ## Dependencies
 
 **Runtime:** `next`, `react`, `react-dom`, `framer-motion`, `lucide-react`, `cmdk`, `@radix-ui/react-dialog`,
-`next-mdx-remote`, `remark-gfm`, `rehype-slug`, `github-slugger`, `gray-matter`, `feed`, `geist`, `clsx`, `tailwind-merge`.
+`next-mdx-remote`, `remark-gfm`, `rehype-slug`, `@shikijs/rehype`, `github-slugger`, `gray-matter`, `feed`, `geist`, `clsx`, `tailwind-merge`.
 
 **Dev/build:** `typescript`, `eslint` + `eslint-config-next`, `tailwindcss` + `@tailwindcss/postcss`, `sharp`
 (image variants), `serve` (local preview), `@types/*`.
@@ -269,7 +269,9 @@ the AI writer, architecture advisor and RAG chatbot.
 - **Content changes require a rebuild** (a Git push triggers one on both hosts). There is no CMS by design.
 - **Images:** only JPG/PNG are auto-optimised; use `<Figure>` (or the cover-image fields) so dimensions are known.
   Cover images referenced by raw Markdown `![]()` are not responsive.
-- **No syntax highlighting** in code blocks (kept dependency-free); add `rehype-pretty-code`/Shiki in `lib/mdx.tsx` if wanted.
+- **Syntax highlighting** is done at build time with Shiki (`@shikijs/rehype`, theme `tokyo-night`, set in
+  `lib/mdx.tsx`), so no highlighting JavaScript reaches the browser. Code fences with no language (ASCII diagrams)
+  are left as plain text; give a fence a language (` ```js `, ` ```sql `, ` ```json `, ` ```bash `…) to colour it.
 - **CSP** allows `'unsafe-inline'` scripts/styles because a static export cannot use per-request nonces
   (Next.js inlines its bootstrap scripts, and the theme script runs before paint).
 - **Windows builds:** Next 16 writes per-segment prefetch files into nested folders; `postbuild` flattens them so client

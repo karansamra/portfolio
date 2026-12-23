@@ -88,7 +88,7 @@ The **unread count** comes from **two places**:
 1. **REST API** → Reliable, initial load
 2. **WebSocket (real-time)** → Instant updates when something changes
 
-### 1\. When the Frontend FIRST loads (App Startup)
+### 1. When the Frontend FIRST loads (App Startup)
 
 This is required because:
 
@@ -106,7 +106,7 @@ Use it during:
 - Page reload
 - User login
 
-### 2\. When User Opens Notifications Dropdown/List
+### 2. When User Opens Notifications Dropdown/List
 
 When user clicks the bell 🔔 or opens the notifications panel:  
 **Fetch paginated notifications**
@@ -120,7 +120,7 @@ Why?
 - Saves bandwidth
 - Avoids unnecessary calls
 
-### 3\. Infinite Scroll (Older Notifications)
+### 3. Infinite Scroll (Older Notifications)
 
 When the user scrolls down the list:
 
@@ -130,7 +130,7 @@ When the user scrolls down the list:
 
 **Read ⇒ [Infinite Scroll with Intersection Observer](/blogs/infinite-scroll-with-intersection-observer/)**
 
-### 4\. When a Notification Is Marked as Read
+### 4. When a Notification Is Marked as Read
 
 If the user:
 
@@ -145,7 +145,7 @@ Then FE should:
 **PATCH /notifications/:id/read**  
 FE should also locally decrease count
 
-### 5\. When User Clicks "Mark All as Read"
+### 5. When User Clicks "Mark All as Read"
 
 Call:
 
@@ -156,7 +156,7 @@ FE should also:
 - setCount(0)
 - update all notification cards in UI as read
 
-### 6\. Real-Time Updates (WebSocket)
+### 6. Real-Time Updates (WebSocket)
 
 When backend **fans out notifications**, it also emits:  
 Notification:new
@@ -168,7 +168,7 @@ Frontend receives New Notification Object(s)
 - Insert notification at top of list (if open)
 - Increase unread count badge
 
-### 7\. When WebSocket Reconnects (User online/offline)
+### 7. When WebSocket Reconnects (User online/offline)
 
 If the user disconnects (network issues) and reconnects:
 
@@ -183,7 +183,7 @@ User may have missed some push notifications.
 
 This guarantees accuracy.
 
-### 8\. Periodic Sync (Optional)
+### 8. Periodic Sync (Optional)
 
 Some production apps sync unread count every 5–10 minutes as a fallback.
 

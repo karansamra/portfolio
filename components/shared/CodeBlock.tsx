@@ -2,8 +2,13 @@
 
 import { useCallback, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
+import { cn } from "@/lib/utils";
 
-export default function CodeBlock({ children, ...props }: React.ComponentProps<"pre">) {
+export default function CodeBlock({ children, className, style, ...props }: React.ComponentProps<"pre">) {
+  // Shiki (build-time highlighting) puts its own class and a theme background on the <pre>.
+  // Keep the site's block background so every code block looks the same, and keep Shiki's text colour.
+  const { backgroundColor: _themeBackground, ...themeStyle } = style ?? {};
+  void _themeBackground;
   const preRef = useRef<HTMLPreElement>(null);
   const [copied, setCopied] = useState(false);
 
@@ -19,7 +24,11 @@ export default function CodeBlock({ children, ...props }: React.ComponentProps<"
     <div className="relative group my-6">
       <pre
         ref={preRef}
-        className="bg-slate-900 dark:bg-slate-950 rounded-xl overflow-x-auto p-0 [&>code:not([class*=language-])]:block [&>code:not([class*=language-])]:bg-transparent! [&>code:not([class*=language-])]:text-slate-100! [&>code:not([class*=language-])]:p-6! [&>code:not([class*=language-])]:rounded-none! [&>code:not([class*=language-])]:text-sm [&>code:not([class*=language-])]:leading-relaxed"
+        className={cn(
+          "bg-slate-900 dark:bg-slate-950 rounded-xl overflow-x-auto p-0 [&>code:not([class*=language-])]:block [&>code:not([class*=language-])]:bg-transparent! [&>code:not([class*=language-])]:text-slate-100! [&>code:not([class*=language-])]:p-6! [&>code:not([class*=language-])]:rounded-none! [&>code:not([class*=language-])]:text-sm [&>code:not([class*=language-])]:leading-relaxed",
+          className,
+        )}
+        style={themeStyle}
         {...props}
       >
         {children}
