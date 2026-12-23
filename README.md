@@ -153,7 +153,7 @@ time and are served through `<picture>`. SVGs are used as-is. Keep originals und
 6. Replace `public/resume/resume.pdf` with your résumé.
 7. Run `npm run assets -- --force` to regenerate `public/og-default.png` with your name, or drop in your own 1200×630 image.
 8. Optionally set `NEXT_PUBLIC_SITE_URL` in the host's environment instead of editing `site.json` (see `.env.example`).
-9. Replace `LICENSE` copyright if you change the licence.
+9. Add your own name to the `LICENSE` copyright lines (keep the original author's line — the MIT licence requires it).
 
 ## How it works
 
@@ -278,4 +278,10 @@ the AI writer, architecture advisor and RAG chatbot.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). **The copyright line currently names the original author; update it to your own name.**
+The **code** is MIT-licensed — see [LICENSE](LICENSE). It started from an open-source portfolio template by Saurav
+Raghuvanshi and was modified by Jaskaran Singh; the MIT licence requires keeping the original copyright notice, so
+both names are listed.
+
+The **personal content** — résumé text, photos, testimonials, blog articles, project write-ups and the logo/favicon —
+is © Jaskaran Singh, all rights reserved, and is not covered by the MIT licence. If you reuse this project, replace it
+with your own.
