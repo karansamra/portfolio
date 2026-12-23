@@ -9,6 +9,15 @@ function JsonLd({ data }: { data: Record<string, unknown> }) {
 
 const PERSON_ID = `${SITE_URL}/#person`;
 
+/** Job-title style keywords only (the rest of `site.keywords` are skills and places). */
+const OCCUPATIONS = site.keywords.filter((k) => /developer|architect|lead|engineer|consultant|mentor|head of/i.test(k));
+
+// "Amritsar, Punjab, India" → postal address for local-search relevance.
+const [locality, region, country] = site.location.split(",").map((s) => s.trim());
+const address = locality
+  ? { "@type": "PostalAddress", addressLocality: locality, ...(region ? { addressRegion: region } : {}), ...(country ? { addressCountry: country } : {}) }
+  : null;
+
 export function PersonSchema() {
   return (
     <JsonLd
@@ -18,6 +27,9 @@ export function PersonSchema() {
         "@id": PERSON_ID,
         name: site.name,
         jobTitle: site.title,
+        // Other roles people search for (from `keywords` in site.json).
+        hasOccupation: OCCUPATIONS.map((name) => ({ "@type": "Occupation", name })),
+        ...(address ? { address } : {}),
         description: site.description,
         url: SITE_URL,
         ...(site.email ? { email: site.email } : {}),

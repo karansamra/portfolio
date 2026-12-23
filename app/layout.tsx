@@ -5,13 +5,14 @@ import Navigation from "@/components/layout/Navigation";
 import Footer from "@/components/layout/Footer";
 import CommandPalette from "@/components/shared/CommandPalette";
 import { PersonSchema, WebSiteSchema } from "@/components/shared/JsonLd";
-import { SITE_URL, absoluteUrl, site, siteTitle, socialLinks } from "@/lib/site";
+import { SITE_URL, absoluteUrl, homeTitle, site, siteTitle, socialLinks } from "@/lib/site";
 import "./globals.css";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  title: { default: siteTitle, template: `%s | ${site.name}` },
+  title: { default: homeTitle, template: `%s | ${site.name}` },
   description: site.description,
+  keywords: site.keywords,
   authors: [{ name: site.name, url: SITE_URL }],
   creator: site.name,
   openGraph: {

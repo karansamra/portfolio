@@ -11,7 +11,7 @@ import { buildMetadata } from "@/lib/metadata";
 import { site } from "@/lib/site";
 
 export const metadata = buildMetadata({
-  title: "About",
+  title: "About — Full Stack Developer, Solution Architect & Mentor",
   description: `About ${site.name}, ${site.title}. 16+ years as developer, team lead and Head of Engineering: system design, React, Node.js and AWS.`,
   path: "/about/",
   type: "profile",

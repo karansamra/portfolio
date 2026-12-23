@@ -10,7 +10,7 @@ import { buildMetadata } from "@/lib/metadata";
 import { site, socialLinks } from "@/lib/site";
 
 export const metadata = buildMetadata({
-  title: "Resume",
+  title: "Resume — Experienced Software Developer & Lead Developer",
   description: `Resume of ${site.name}, software architect and former Head of Engineering: 16+ years in React, Node.js and AWS, plus education and certifications.`,
   path: "/resume/",
   type: "profile",

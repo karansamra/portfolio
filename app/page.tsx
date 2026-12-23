@@ -13,11 +13,11 @@ import { yearsOfExperience } from "@/lib/profile-stats";
 import { getFeaturedPosts, getAllPosts } from "@/lib/blog";
 import { getFeaturedProjects } from "@/lib/projects";
 import { buildMetadata } from "@/lib/metadata";
-import { site, siteTitle, socialLinks } from "@/lib/site";
+import { homeTitle, site, socialLinks } from "@/lib/site";
 
 export const metadata: Metadata = {
-  ...buildMetadata({ title: siteTitle, description: site.description, path: "/" }),
-  title: { absolute: siteTitle },
+  ...buildMetadata({ title: homeTitle, description: site.description, path: "/" }),
+  title: { absolute: homeTitle },
 };
 
 export default function HomePage() {

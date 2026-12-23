@@ -4,8 +4,8 @@ import { buildMetadata } from "@/lib/metadata";
 import { site, socialLinks } from "@/lib/site";
 
 export const metadata = buildMetadata({
-  title: "Connect",
-  description: `Get in touch with ${site.name} — consulting enquiries, architecture reviews, speaking and collaboration.`,
+  title: "Hire a Full Stack Developer & Solution Architect — Connect",
+  description: `Get in touch with ${site.name} — remote and full-time roles, consulting, architecture reviews, mentoring and collaboration.`,
   path: "/connect/",
 });
 

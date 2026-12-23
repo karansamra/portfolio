@@ -7,7 +7,7 @@
   {
     "name": "Backend & APIs",
     "icon": "server",
-    "items": ["Node.js", "Express.js", "Laravel", "PHP", "REST APIs", "GraphQL", "Strapi", "JWT Authentication", "Keycloak"]
+    "items": ["Node.js", "Express.js", "Laravel", "PHP", "REST APIs", "GraphQL", "Microservices", "Monolithic Architecture", "Monorepo", "Strapi", "JWT Authentication", "Keycloak"]
   },
   {
     "name": "Data & Search",
@@ -22,6 +22,6 @@
   {
     "name": "Engineering Leadership",
     "icon": "shield",
-    "items": ["Technical Strategy", "Architecture Planning", "Code Review", "Coding Standards", "SonarQube", "Agile", "Release Strategy", "Mentoring", "Technical Hiring"]
+    "items": ["Technical Strategy", "Architecture Planning", "Code Review", "Coding Standards", "SonarQube", "AI-Driven Development", "Agile", "Release Strategy", "Mentoring", "Technical Hiring"]
   }
 ]

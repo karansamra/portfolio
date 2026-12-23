@@ -7,6 +7,10 @@ export interface SiteConfig {
   title: string;
   tagline: string;
   description: string;
+  /** `<title>` of the home page (search results). Falls back to "name — title" when empty. */
+  seoTitle: string;
+  /** Roles/skills searchers use to find you. Used for the keywords meta tag and structured data. */
+  keywords: string[];
   url: string;
   locale: string;
   location: string;
@@ -46,6 +50,9 @@ export function absoluteUrl(pathname = "/"): string {
 }
 
 export const siteTitle = `${site.name} — ${site.title}`;
+
+/** Title shown in search results for the home page. */
+export const homeTitle = site.seoTitle || siteTitle;
 
 /** Primary navigation (kept here so header, footer, sitemap and search stay in sync). */
 export const navLinks = [
